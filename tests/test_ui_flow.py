@@ -102,3 +102,22 @@ def test_non_tariff_route_allows_default_partial_cost(application, monkeypatch):
     ranked = app.session_state["result_bundle"]["ranked"]
     assert ranked
     assert all("FR" in result["missing_toll_countries"] for result in ranked)
+
+
+def test_priority_edit_keeps_page_structure_and_does_not_request_scroll(application):
+    app = application
+    app.radio(key="ui_route_mode").set_value("Ręcznie")
+    app.run(timeout=60)
+    complete_route(app)
+    click(app, "Potwierdź ładunek")
+    click(app, "Potwierdź ograniczenia odbiorcy")
+    root_elements = len(app.main)
+    scroll_sequence = app.session_state["scroll_sequence"]
+    app.slider(key="ui_cost_weight").set_value(60)
+    app.run(timeout=60)
+    assert not app.exception
+    assert app.session_state["cargo_phase"] == 2
+    assert app.session_state["scroll_sequence"] == scroll_sequence
+    assert len(app.main) == root_elements
+    assert app.slider(key="ui_cost_weight").value == 60
+

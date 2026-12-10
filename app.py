@@ -128,6 +128,9 @@ def confirm_constraints() -> None:
 
 
 def render_pending_scroll() -> None:
+    # Keep one stable root slot on every rerun so following sections retain
+    # their DOM positions when a transition script is removed.
+    slot = st.empty()
     target = st.session_state.pop("scroll_target", None)
     if target not in ("page-top", "priorities"):
         return
@@ -137,6 +140,7 @@ def render_pending_scroll() -> None:
     (() => {
         const targetId = TARGET;
         const sequence = SEQUENCE;
+        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         let finished = false;
         const observer = new MutationObserver(scroll);
         function scroll() {
@@ -145,12 +149,14 @@ def render_pending_scroll() -> None:
             finished = true;
             observer.disconnect();
             requestAnimationFrame(() => requestAnimationFrame(() => {
-                element.scrollIntoView({block: "start", behavior: "instant"});
-                element.focus({preventScroll: true});
-                if (targetId === "page-top") {
-                    document.querySelector('[data-testid="stMain"]')?.scrollTo(0, 0);
-                    window.scrollTo(0, 0);
+                const behavior = reducedMotion ? "instant" : "smooth";
+                const main = document.querySelector('[data-testid="stMain"]');
+                if (targetId === "page-top" && main) {
+                    main.scrollTo({top: 0, behavior});
+                } else {
+                    element.scrollIntoView({block: "start", behavior});
                 }
+                if (targetId === "priorities") element.focus({preventScroll: true});
             }));
         }
         observer.observe(document.body, {childList: true, subtree: true});
@@ -159,7 +165,7 @@ def render_pending_scroll() -> None:
     })();
     </script>
     """
-    st.html(script.replace("TARGET", json.dumps(target)).replace("SEQUENCE", str(sequence)), unsafe_allow_javascript=True)
+    slot.html(script.replace("TARGET", json.dumps(target)).replace("SEQUENCE", str(sequence)), unsafe_allow_javascript=True)
 
 
 st.set_page_config(page_title="OptiFleet RecSys", page_icon="🚚", layout="wide")
@@ -172,6 +178,18 @@ st.markdown("""
     [data-testid="stMetricValue"] { font-size: 1.65rem; }
     [data-testid="stMetricLabel"] { white-space: normal; }
     .stTabs [role="tab"] { font-size: 1rem; }
+    @keyframes reveal-section {
+        from { opacity: 0; transform: translateY(10px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+    .st-key-route_details, .st-key-recipient_section, .st-key-planning_details {
+        animation: reveal-section 380ms ease-out both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .st-key-route_details, .st-key-recipient_section, .st-key-planning_details {
+            animation: none;
+        }
+    }
 </style>
 """, unsafe_allow_html=True)
 if "wizard_step" not in st.session_state:
@@ -228,7 +246,7 @@ Wynik automatyczny jest propozycją — potwierdź kraje i dane taryfowe przed o
 
 
 if st.session_state.wizard_step == 1:
-    route_column, economics_column = st.columns(2, gap="large")
+    route_column, map_column = st.columns([1, 1.25], gap="large")
     with route_column:
         st.header("Trasa")
         route_mode = st.radio("Źródło dystansu", ["OSRM + mapa", "Ręcznie"], horizontal=True, help="Ręczny dystans z planu przewozu albo trasa z OSRM. OSRM ma profil samochodowy, nie HGV.", key="ui_route_mode", on_change=reset_route_confirmation)
@@ -272,7 +290,19 @@ if st.session_state.wizard_step == 1:
 
         route_valid = bool(selected_codes) and (route_mode == "Ręcznie" or route_data is not None)
         st.button("Potwierdź trasę", type="primary", on_click=confirm_route, disabled=not route_valid)
-    if st.session_state.get("route_confirmed", False):
+    with map_column:
+        if route_mode == "OSRM + mapa" and route_data:
+            st.plotly_chart(route_map(route_data), width="stretch", config={"displayModeBar": False})
+            st.caption("Trasa samochodowa OSRM. Kraje i kilometry są przybliżone. Przed przewozem sprawdź przebieg HGV.")
+        elif route_mode == "OSRM + mapa":
+            st.info("Wpisz punkty i pobierz trasę, aby wyświetlić mapę.")
+        else:
+            st.info("W trybie ręcznego dystansu mapa jest dostępna po przełączeniu na OSRM i wyznaczeniu trasy.")
+
+    if not st.session_state.get("route_confirmed", False):
+        st.stop()
+    with st.container(key="route_details"):
+        economics_column, tolls_column = st.columns([1, 1.4], gap="large")
         with economics_column:
             st.header("Ekonomia")
             fuel_price = st.number_input("Cena paliwa netto [PLN/l]", min_value=1.0, value=6.30, step=0.10, help="Wpisz cenę netto z wyceny lub faktury. Domyślne 6,30 to przykład. Taryfy AT i koszty katalogu stosuj na tej samej podstawie netto.", key="ui_fuel_price")
@@ -282,60 +312,56 @@ if st.session_state.wizard_step == 1:
             ten_hour_day = st.checkbox("Dopuść jednorazowy dzień jazdy 10 h", value=False, help="Uproszczenie. Przedłużenie do 10 h jest dozwolone maksymalnie dwa razy w tygodniu.", key="ui_ten_hour_day")
 
 
-    if route_mode == "OSRM + mapa" and route_data:
-        st.plotly_chart(route_map(route_data), width="stretch", config={"displayModeBar": False})
-        st.caption("Trasa samochodowa OSRM. Kraje i kilometry są przybliżone. Przed przewozem sprawdź przebieg HGV.")
-    elif route_mode == "OSRM + mapa":
-        st.info("Wpisz punkty i pobierz trasę, aby wyświetlić mapę.")
-    if not st.session_state.get("route_confirmed", False):
-        st.stop()
-    st.subheader("Odcinki płatne i data taryfy")
-    travel_date = st.date_input("Data przejazdu", value=date.today(), help="Taryfy wbudowane zostały sprawdzone 10.12.2026. Po 2026 roku wymagają ponownej weryfikacji.", key="ui_travel_date")
-    st.caption("OSRM nie podaje wiarygodnych kilometrów płatnych, dlatego pola są puste. Możesz je uzupełnić lub kontynuować z kosztem częściowym. Dla Polski można dodać osobne wiersze A/S i G/GP.")
-    eur_fx = st.number_input("Kurs EUR/PLN", min_value=0.0001, value=4.25, step=0.01, format="%.4f", key="ui_eur_fx", help="Jeden wspólny kurs dla taryf w EUR. Wartość domyślna jest przykładowa.")
-    segment_rows = [{"country": code, "road_class": "A/S", "paid_km": None, "empty_paid_km": 0.0 if empty_distance == 0 else None} for code in selected_codes]
-    segment_signature = hashlib.sha256(json.dumps([selected_codes, route_data.get("query") if route_data else None, distance_km, empty_distance], sort_keys=True).encode()).hexdigest()[:12]
-    segment_storage_key = f"segments_{segment_signature}"
-    segment_rows = st.session_state.get(segment_storage_key, segment_rows)
-    segment_rows = [{key: value for key, value in row.items() if key != "fx"} for row in segment_rows]
-    segment_frame = st.data_editor(pd.DataFrame(segment_rows), key=f"ui_{segment_storage_key}", hide_index=True, num_rows="dynamic", width="stretch",
-        column_config={
-            "country": st.column_config.SelectboxColumn("Kod kraju", options=selected_codes, required=True),
-            "road_class": st.column_config.SelectboxColumn("Klasa drogi PL", options=["A/S", "G/GP"], required=True),
-            "paid_km": st.column_config.NumberColumn("Płatne km z ładunkiem", min_value=0.0, required=False),
-            "empty_paid_km": st.column_config.NumberColumn("Płatne km na pusto", min_value=0.0, required=False),
-        })
-    st.session_state[segment_storage_key] = segment_frame.to_dict("records")
-    segments = [{**row, "fx": 1.0 if row["country"] == "PL" else eur_fx} for row in segment_frame.to_dict("records")]
-    toll_scope_confirmed = st.checkbox("Sprawdziłem dane odcinków płatnych", help="Puste kilometry pozostają nieustalone. Wynik będzie oznaczony jako częściowy. Zero wpisz tylko dla potwierdzonego bezpłatnego odcinka. Dopłaty uzupełnisz w kolejnym kroku.", key="ui_toll_scope_confirmed")
-    for code in selected_codes:
-        tariff = load_json("toll_rates.json").get(code)
-        source = tariff["source"] if tariff else country_by_code[code]["toll_url"]
-        st.markdown(f"[{country_by_code[code]['name']} — źródło opłat]({source})")
-    if st.button("Potwierdź trasę i przejdź do ładunku", type="primary"):
-        segment_numbers = segment_frame[["paid_km", "empty_paid_km"]].astype(float)
-        if not selected_codes or segment_frame.empty or segment_frame[["country", "road_class"]].isna().any().any():
-            st.error("Uzupełnij kraje i wszystkie wartości tabeli odcinków.")
-        elif set(segment_frame["country"]) != set(selected_codes):
-            st.error("Tabela musi obejmować wszystkie wybrane kraje.")
-        elif (segment_numbers < 0).any().any() or not all(segment_numbers.map(lambda x: pd.isna(x) or math.isfinite(x)).all()):
-            st.error("Podane kilometry muszą być nieujemne i skończone.")
-        elif segment_frame["paid_km"].sum() > distance_km + 1 or segment_frame["empty_paid_km"].sum() > empty_distance + 1:
-            st.error("Kilometry płatne przekraczają dystans z ładunkiem lub dystans pusty.")
-        elif not toll_scope_confirmed:
-            st.error("Potwierdź sprawdzenie danych odcinków płatnych.")
-        elif route_mode == "OSRM + mapa" and not route_data:
-            st.error("Pobierz trasę albo wybierz ręczny dystans.")
-        else:
-            st.session_state.route_inputs = {name: value for name, value in {
-                "distance_km": distance_km, "route_source": route_source, "route_mode": route_mode,
-                "route_data": route_data, "selected_codes": selected_codes, "international": international,
-                "fuel_price": fuel_price, "driver_multiplier": driver_multiplier, "empty_distance": empty_distance,
-                "operation_hours": operation_hours, "ten_hour_day": ten_hour_day, "segments": segments, "travel_date": travel_date,
-            }.items()}
-            st.session_state.pop("result_bundle", None)
-            open_step(2)
-            st.rerun()
+
+        with tolls_column:
+            st.subheader("Odcinki płatne i data taryfy")
+            travel_date = st.date_input("Data przejazdu", value=date.today(), help="Taryfy wbudowane zostały sprawdzone 10.12.2026. Po 2026 roku wymagają ponownej weryfikacji.", key="ui_travel_date")
+            st.caption("OSRM nie podaje wiarygodnych kilometrów płatnych, dlatego pola są puste. Możesz je uzupełnić lub kontynuować z kosztem częściowym. Dla Polski można dodać osobne wiersze A/S i G/GP.")
+            eur_fx = st.number_input("Kurs EUR/PLN", min_value=0.0001, value=4.25, step=0.01, format="%.4f", key="ui_eur_fx", help="Jeden wspólny kurs dla taryf w EUR. Wartość domyślna jest przykładowa.")
+            segment_rows = [{"country": code, "road_class": "A/S", "paid_km": None, "empty_paid_km": 0.0 if empty_distance == 0 else None} for code in selected_codes]
+            segment_signature = hashlib.sha256(json.dumps([selected_codes, route_data.get("query") if route_data else None, distance_km, empty_distance], sort_keys=True).encode()).hexdigest()[:12]
+            segment_storage_key = f"segments_{segment_signature}"
+            segment_rows = st.session_state.get(segment_storage_key, segment_rows)
+            segment_rows = [{key: value for key, value in row.items() if key != "fx"} for row in segment_rows]
+            segment_frame = st.data_editor(pd.DataFrame(segment_rows), key=f"ui_{segment_storage_key}", hide_index=True, num_rows="dynamic", width="stretch",
+                column_config={
+                    "country": st.column_config.SelectboxColumn("Kod kraju", options=selected_codes, required=True),
+                    "road_class": st.column_config.SelectboxColumn("Klasa drogi PL", options=["A/S", "G/GP"], required=True),
+                    "paid_km": st.column_config.NumberColumn("Płatne km z ładunkiem", min_value=0.0, required=False),
+                    "empty_paid_km": st.column_config.NumberColumn("Płatne km na pusto", min_value=0.0, required=False),
+                })
+            st.session_state[segment_storage_key] = segment_frame.to_dict("records")
+            segments = [{**row, "fx": 1.0 if row["country"] == "PL" else eur_fx} for row in segment_frame.to_dict("records")]
+            toll_scope_confirmed = st.checkbox("Sprawdziłem dane odcinków płatnych", help="Puste kilometry pozostają nieustalone. Wynik będzie oznaczony jako częściowy. Zero wpisz tylko dla potwierdzonego bezpłatnego odcinka. Dopłaty uzupełnisz w kolejnym kroku.", key="ui_toll_scope_confirmed")
+            for code in selected_codes:
+                tariff = load_json("toll_rates.json").get(code)
+                source = tariff["source"] if tariff else country_by_code[code]["toll_url"]
+                st.markdown(f"[{country_by_code[code]['name']} — źródło opłat]({source})")
+            if st.button("Potwierdź trasę i przejdź do ładunku", type="primary"):
+                segment_numbers = segment_frame[["paid_km", "empty_paid_km"]].astype(float)
+                if not selected_codes or segment_frame.empty or segment_frame[["country", "road_class"]].isna().any().any():
+                    st.error("Uzupełnij kraje i wszystkie wartości tabeli odcinków.")
+                elif set(segment_frame["country"]) != set(selected_codes):
+                    st.error("Tabela musi obejmować wszystkie wybrane kraje.")
+                elif (segment_numbers < 0).any().any() or not all(segment_numbers.map(lambda x: pd.isna(x) or math.isfinite(x)).all()):
+                    st.error("Podane kilometry muszą być nieujemne i skończone.")
+                elif segment_frame["paid_km"].sum() > distance_km + 1 or segment_frame["empty_paid_km"].sum() > empty_distance + 1:
+                    st.error("Kilometry płatne przekraczają dystans z ładunkiem lub dystans pusty.")
+                elif not toll_scope_confirmed:
+                    st.error("Potwierdź sprawdzenie danych odcinków płatnych.")
+                elif route_mode == "OSRM + mapa" and not route_data:
+                    st.error("Pobierz trasę albo wybierz ręczny dystans.")
+                else:
+                    st.session_state.route_inputs = {name: value for name, value in {
+                        "distance_km": distance_km, "route_source": route_source, "route_mode": route_mode,
+                        "route_data": route_data, "selected_codes": selected_codes, "international": international,
+                        "fuel_price": fuel_price, "driver_multiplier": driver_multiplier, "empty_distance": empty_distance,
+                        "operation_hours": operation_hours, "ten_hour_day": ten_hour_day, "segments": segments, "travel_date": travel_date,
+                    }.items()}
+                    st.session_state.pop("result_bundle", None)
+                    open_step(2)
+                    st.rerun()
+
     st.stop()
 
 distance_km = st.session_state.route_inputs["distance_km"]
@@ -375,7 +401,7 @@ if st.session_state.wizard_step == 2:
 
         st.button("Potwierdź ładunek", type="primary", on_click=confirm_cargo)
     if st.session_state.get("cargo_phase", 0) >= 1:
-        with right:
+        with right, st.container(key="recipient_section"):
             st.header("Ograniczenia odbiorcy")
             has_ramp = st.checkbox("Odbiorca ma rampę rozładunkową", value=False, help="Bez rampy system odrzuci pojazdy bez windy załadowczej.", key="ui_has_ramp", on_change=reset_constraints_confirmation)
             use_max_dmc = st.checkbox("Ograniczenie DMC przy odbiorcy", value=False, help="Włącz dla zakazu tonażowego drogi dojazdowej lub reguły zakładu.", key="ui_use_max_dmc", on_change=reset_constraints_confirmation)
@@ -396,207 +422,208 @@ if st.session_state.wizard_step == 2:
             st.button("Potwierdź ograniczenia odbiorcy", type="primary", on_click=confirm_constraints)
     if st.session_state.get("cargo_phase", 0) < 2:
         st.stop()
-    st.html('<div id="priorities" tabindex="-1" style="scroll-margin-top: 4rem"></div>')
-    with st.expander("Priorytety użytkownika", expanded=True):
-        st.caption("Zwiększ wagę kryterium, które jest ważniejsze dla tego zlecenia.")
-        cost_weight = st.slider("Koszt", 0, 100, 45, help="Wyższa wartość preferuje niższy koszt całkowity.", key="ui_cost_weight")
-        time_weight = st.slider("Czas", 0, 100, 35, help="Wyższa wartość preferuje krótsze ETA.", key="ui_time_weight")
-        co2_weight = st.slider("CO2e", 0, 100, 10, help="Wyższa wartość preferuje niższą estymowaną emisję.", key="ui_co2_weight")
-        utilization_weight = st.slider("Wykorzystanie przestrzeni", 0, 100, 10, help="Wyższa wartość preferuje lepsze użycie masy, LDM lub objętości.", key="ui_utilization_weight")
-        delay_risk_weight = st.slider("Ryzyko opóźnienia (ML)", 0, 100, 20, help="Wyższa wartość silniej premiuje warianty o niższym ryzyku opóźnienia przewidzianym przez model Random Forest. Model jest demonstracyjny i wytrenowany na danych syntetycznych.", key="ui_delay_risk_weight")
+    with st.container(key="planning_details"):
+        st.html('<div id="priorities" tabindex="-1" style="scroll-margin-top: 4rem"></div>')
+        with st.expander("Priorytety użytkownika", expanded=True):
+            st.caption("Zwiększ wagę kryterium, które jest ważniejsze dla tego zlecenia.")
+            cost_weight = st.slider("Koszt", 0, 100, 45, help="Wyższa wartość preferuje niższy koszt całkowity.", key="ui_cost_weight")
+            time_weight = st.slider("Czas", 0, 100, 35, help="Wyższa wartość preferuje krótsze ETA.", key="ui_time_weight")
+            co2_weight = st.slider("CO2e", 0, 100, 10, help="Wyższa wartość preferuje niższą estymowaną emisję.", key="ui_co2_weight")
+            utilization_weight = st.slider("Wykorzystanie przestrzeni", 0, 100, 10, help="Wyższa wartość preferuje lepsze użycie masy, LDM lub objętości.", key="ui_utilization_weight")
+            delay_risk_weight = st.slider("Ryzyko opóźnienia (ML)", 0, 100, 20, help="Wyższa wartość silniej premiuje warianty o niższym ryzyku opóźnienia przewidzianym przez model Random Forest. Model jest demonstracyjny i wytrenowany na danych syntetycznych.", key="ui_delay_risk_weight")
 
-    with st.expander("Edytuj katalog pojazdów", expanded=False):
-        st.caption("Katalog opisuje scenariusze pojazdów. Ładowność sprawdź po zabudowie i montażu windy, łącznie z kierowcą, paliwem oraz wyposażeniem. Koszty i spalanie zastąp danymi floty.")
-        st.write("Zmiana dowolnej wartości w tej tabeli działa natychmiast w kolejnej kalkulacji. Parametry są przechowywane tylko w bieżącej sesji przeglądarki — plik `fleet_catalog.json` pozostaje niezmieniony.")
-        st.caption("Przykład: dla własnej floty wpisz rzeczywiste spalanie z telematyki, koszt kierowcy z kalkulacji firmy oraz wewnętrzne wymiary zabudowy. Ładowność oznacza masę towaru, a DMC masę dopuszczalną pojazdu — nie są tym samym.")
-        fleet_frame = pd.DataFrame(vehicles)
-        if "temperature_controlled" not in fleet_frame:
-            fleet_frame["temperature_controlled"] = False
-        fleet_frame["temperature_controlled"] = fleet_frame["temperature_controlled"].astype("boolean").fillna(False).astype(bool)
-        vehicle_columns = [
-            "id", "name", "dmc_t", "technical_mass_t", "axles", "co2_class", "euro_class", "payload_kg", "pallet_capacity", "ldm_capacity", "interior_length_m", "interior_width_m", "interior_height_m",
-            "volume_m3", "fuel_l_per_100km", "maintenance_pln_per_km", "driver_cost_pln_per_hour", "dispatch_fee_pln", "default_speed_kph", "tail_lift", "temperature_controlled", "co2e_kg_per_litre",
-        ]
-        column_names = {
-            "id": "ID", "name": "Pojazd", "technical_mass_t": "Masa techniczna F.1 [t]", "axles": "Osie", "co2_class": "Klasa CO₂", "euro_class": "Euro", "dmc_t": "DMC [t]", "payload_kg": "Ładowność [kg]", "pallet_capacity": "Palety EPAL", "ldm_capacity": "LDM",
-            "interior_length_m": "Dł. wew. [m]", "interior_width_m": "Szer. wew. [m]", "interior_height_m": "Wys. wew. [m]", "volume_m3": "Objętość [m³]",
-            "fuel_l_per_100km": "Spalanie [l/100 km]", "maintenance_pln_per_km": "Eksploatacja [PLN/km]", "driver_cost_pln_per_hour": "Kierowca [PLN/h]",
-            "dispatch_fee_pln": "Podstawienie [PLN]", "default_speed_kph": "Prędkość modelowa [km/h]", "tail_lift": "Winda", "temperature_controlled": "Chłodnia", "co2e_kg_per_litre": "CO2e [kg/l]",
-        }
-        fleet_editor = st.data_editor(
-            fleet_frame[vehicle_columns].rename(columns=column_names), key=f"fleet_editor_v{len(fleet_frame)}", width="stretch", hide_index=True, disabled=["ID"],
-            column_config={
-                "Pojazd": st.column_config.TextColumn(help="Nazwa wyświetlana w rekomendacji, np. „Solówka 12 t z windą”."),
-                "DMC [t]": st.column_config.NumberColumn(min_value=0.1, help="Dopuszczalna masa całkowita pojazdu; decyduje o ograniczeniach wjazdu i klasie opłaty."),
-                "Ładowność [kg]": st.column_config.NumberColumn(min_value=1.0, help="Maksymalna masa towaru, którą pojazd może zabrać. Nie wpisuj tu DMC."),
-                "Palety EPAL": st.column_config.NumberColumn(min_value=0, help="Maksymalna liczba standardowych palet 120 × 80 cm."),
-                "LDM": st.column_config.NumberColumn(min_value=0.1, format="%.2f", help="Długość przestrzeni ładunkowej w metrach ładownych; kontroluje powierzchnię podłogi."),
-                "Spalanie [l/100 km]": st.column_config.NumberColumn(min_value=0.0, format="%.1f", help="Średnie zużycie paliwa z telematyki lub kalkulacji firmowej; obejmij typową masę i trasę."),
-                "Eksploatacja [PLN/km]": st.column_config.NumberColumn(min_value=0.0, format="%.2f", help="Koszt serwisu, opon i eksploatacji na kilometr, bez paliwa."),
-                "Kierowca [PLN/h]": st.column_config.NumberColumn(min_value=0.0, format="%.2f", help="Efektywny koszt godziny zaangażowania kierowcy. Model mnoży go przez czas jazdy, operacji, przerw i odpoczynków. Wymaga kalibracji kosztami firmy."),
-                "Podstawienie [PLN]": st.column_config.NumberColumn(min_value=0.0, help="Jednorazowy koszt uruchomienia pojazdu: planowanie, podjazd i obsługa."),
-                "Prędkość modelowa [km/h]": st.column_config.NumberColumn(min_value=10.0, help="Realna średnia eksploatacyjna, nie limit na znaku. Dla ciężarówki na trasie krajowej zwykle będzie niższa niż 80 km/h."),
-                "Winda": st.column_config.CheckboxColumn(help="Zaznacz, jeśli pojazd ma działającą windę i może obsłużyć odbiorcę bez rampy."),
-                "Chłodnia": st.column_config.CheckboxColumn(help="Zaznacz wyłącznie, jeśli pojazd utrzymuje wymaganą temperaturę i jest dostępny dla tego zlecenia."),
-            },
-        )
-        inverse_names = {display: field for field, display in column_names.items()}
-        vehicles = fleet_editor.rename(columns=inverse_names).to_dict("records")
-        st.session_state.fleet_values = vehicles
+        with st.expander("Edytuj katalog pojazdów", expanded=False):
+            st.caption("Katalog opisuje scenariusze pojazdów. Ładowność sprawdź po zabudowie i montażu windy, łącznie z kierowcą, paliwem oraz wyposażeniem. Koszty i spalanie zastąp danymi floty.")
+            st.write("Zmiana dowolnej wartości w tej tabeli działa natychmiast w kolejnej kalkulacji. Parametry są przechowywane tylko w bieżącej sesji przeglądarki — plik `fleet_catalog.json` pozostaje niezmieniony.")
+            st.caption("Przykład: dla własnej floty wpisz rzeczywiste spalanie z telematyki, koszt kierowcy z kalkulacji firmy oraz wewnętrzne wymiary zabudowy. Ładowność oznacza masę towaru, a DMC masę dopuszczalną pojazdu — nie są tym samym.")
+            fleet_frame = pd.DataFrame(vehicles)
+            if "temperature_controlled" not in fleet_frame:
+                fleet_frame["temperature_controlled"] = False
+            fleet_frame["temperature_controlled"] = fleet_frame["temperature_controlled"].astype("boolean").fillna(False).astype(bool)
+            vehicle_columns = [
+                "id", "name", "dmc_t", "technical_mass_t", "axles", "co2_class", "euro_class", "payload_kg", "pallet_capacity", "ldm_capacity", "interior_length_m", "interior_width_m", "interior_height_m",
+                "volume_m3", "fuel_l_per_100km", "maintenance_pln_per_km", "driver_cost_pln_per_hour", "dispatch_fee_pln", "default_speed_kph", "tail_lift", "temperature_controlled", "co2e_kg_per_litre",
+            ]
+            column_names = {
+                "id": "ID", "name": "Pojazd", "technical_mass_t": "Masa techniczna F.1 [t]", "axles": "Osie", "co2_class": "Klasa CO₂", "euro_class": "Euro", "dmc_t": "DMC [t]", "payload_kg": "Ładowność [kg]", "pallet_capacity": "Palety EPAL", "ldm_capacity": "LDM",
+                "interior_length_m": "Dł. wew. [m]", "interior_width_m": "Szer. wew. [m]", "interior_height_m": "Wys. wew. [m]", "volume_m3": "Objętość [m³]",
+                "fuel_l_per_100km": "Spalanie [l/100 km]", "maintenance_pln_per_km": "Eksploatacja [PLN/km]", "driver_cost_pln_per_hour": "Kierowca [PLN/h]",
+                "dispatch_fee_pln": "Podstawienie [PLN]", "default_speed_kph": "Prędkość modelowa [km/h]", "tail_lift": "Winda", "temperature_controlled": "Chłodnia", "co2e_kg_per_litre": "CO2e [kg/l]",
+            }
+            fleet_editor = st.data_editor(
+                fleet_frame[vehicle_columns].rename(columns=column_names), key=f"fleet_editor_v{len(fleet_frame)}", width="stretch", hide_index=True, disabled=["ID"],
+                column_config={
+                    "Pojazd": st.column_config.TextColumn(help="Nazwa wyświetlana w rekomendacji, np. „Solówka 12 t z windą”."),
+                    "DMC [t]": st.column_config.NumberColumn(min_value=0.1, help="Dopuszczalna masa całkowita pojazdu; decyduje o ograniczeniach wjazdu i klasie opłaty."),
+                    "Ładowność [kg]": st.column_config.NumberColumn(min_value=1.0, help="Maksymalna masa towaru, którą pojazd może zabrać. Nie wpisuj tu DMC."),
+                    "Palety EPAL": st.column_config.NumberColumn(min_value=0, help="Maksymalna liczba standardowych palet 120 × 80 cm."),
+                    "LDM": st.column_config.NumberColumn(min_value=0.1, format="%.2f", help="Długość przestrzeni ładunkowej w metrach ładownych; kontroluje powierzchnię podłogi."),
+                    "Spalanie [l/100 km]": st.column_config.NumberColumn(min_value=0.0, format="%.1f", help="Średnie zużycie paliwa z telematyki lub kalkulacji firmowej; obejmij typową masę i trasę."),
+                    "Eksploatacja [PLN/km]": st.column_config.NumberColumn(min_value=0.0, format="%.2f", help="Koszt serwisu, opon i eksploatacji na kilometr, bez paliwa."),
+                    "Kierowca [PLN/h]": st.column_config.NumberColumn(min_value=0.0, format="%.2f", help="Efektywny koszt godziny zaangażowania kierowcy. Model mnoży go przez czas jazdy, operacji, przerw i odpoczynków. Wymaga kalibracji kosztami firmy."),
+                    "Podstawienie [PLN]": st.column_config.NumberColumn(min_value=0.0, help="Jednorazowy koszt uruchomienia pojazdu: planowanie, podjazd i obsługa."),
+                    "Prędkość modelowa [km/h]": st.column_config.NumberColumn(min_value=10.0, help="Realna średnia eksploatacyjna, nie limit na znaku. Dla ciężarówki na trasie krajowej zwykle będzie niższa niż 80 km/h."),
+                    "Winda": st.column_config.CheckboxColumn(help="Zaznacz, jeśli pojazd ma działającą windę i może obsłużyć odbiorcę bez rampy."),
+                    "Chłodnia": st.column_config.CheckboxColumn(help="Zaznacz wyłącznie, jeśli pojazd utrzymuje wymaganą temperaturę i jest dostępny dla tego zlecenia."),
+                },
+            )
+            inverse_names = {display: field for field, display in column_names.items()}
+            vehicles = fleet_editor.rename(columns=inverse_names).to_dict("records")
+            st.session_state.fleet_values = vehicles
 
 
 
-    st.subheader("Opłaty dla pojazdów")
-    st.caption("Tabela zawiera znaną część opłat. Brak taryfy lub płatnego dystansu oznacza koszt częściowy i pozwala kontynuować. Opcjonalnie wpisz pełną kwotę z kalkulatora. Uwzględnij winiety, koncesje, mosty i tunele. Kwoty w PLN na jeden pojazd.")
-    try:
-        validate_fleet(vehicles)
-    except (ValueError, TypeError) as error:
-        st.error(str(error))
-        st.stop()
-    available_vehicles = [vehicle for vehicle in vehicles if
-        (bool(vehicle.get("temperature_controlled", False)) == temperature)
-        and (has_ramp or vehicle["tail_lift"])
-        and (not use_max_dmc or vehicle["dmc_t"] <= max_dmc)]
-    tariffs = load_json("toll_rates.json")
-    quote_rows = []
-    for vehicle in available_vehicles:
-        quote = vehicle_toll_quote(vehicle, segments, travel_date, tariffs)
-        rate_labels = []
-        for country, road_class in dict.fromkeys((segment["country"], segment["road_class"]) for segment in segments):
-            rate = published_rate(vehicle, country, road_class, travel_date, tariffs)
-            currency = tariffs.get(country, {}).get("currency", "")
-            label = f"{country} {road_class}" if country == "PL" else country
-            rate_labels.append(f"{label} — {rate:g} {currency}/km" if rate is not None else f"{label} — taryfa do uzupełnienia")
-        status = []
-        if quote["missing_distance_countries"]:
-            status.append("Brak płatnych km — " + ", ".join(quote["missing_distance_countries"]))
-        if quote["missing_tariff_countries"]:
-            status.append("Brak taryfy dla daty i klasy — " + ", ".join(quote["missing_tariff_countries"]))
-        quote_rows.append({
-            "id": vehicle["id"], "Pojazd": vehicle["name"],
-            "Stawki za km": " · ".join(rate_labels),
-            "Taryfa bazowa [PLN]": quote["amount_pln"],
-            "Dopłaty [PLN]": 0.0, "Pełna kwota z kalkulatora [PLN]": None,
-            "Źródło kwoty ręcznej": "",
-            "Zakres": ". ".join(status) if status else "Uzupełniona taryfa odcinków standardowych",
-        })
-    quote_signature = hashlib.sha256(json.dumps([vehicles, segments, str(travel_date), temperature, has_ramp, use_max_dmc, max_dmc], sort_keys=True).encode()).hexdigest()[:12]
-    saved_quotes = {row["id"]: row for row in st.session_state.get(f"quotes_{quote_signature}", [])}
-    for row in quote_rows:
-        for field in ("Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]", "Źródło kwoty ręcznej"):
-            row[field] = saved_quotes.get(row["id"], {}).get(field, row[field])
-    quote_data = pd.DataFrame(quote_rows, columns=["id", "Pojazd", "Stawki za km", "Taryfa bazowa [PLN]", "Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]", "Źródło kwoty ręcznej", "Zakres"])
-    for field in ("Taryfa bazowa [PLN]", "Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]"):
-        quote_data[field] = pd.to_numeric(quote_data[field], errors="coerce").astype(float)
-    quote_frame = st.data_editor(quote_data,
-        key=f"ui_quotes_v2_{quote_signature}", width="stretch", hide_index=True,
-        disabled=["id", "Pojazd", "Stawki za km", "Taryfa bazowa [PLN]", "Zakres"],
-        column_config={
-            "id": None,
-            "Stawki za km": st.column_config.TextColumn(help="Opublikowane stawki dla klasy pojazdu. Do obliczenia kwoty potrzebny jest jeszcze płatny dystans. Zero dotyczy tej taryfy HGV, pozostałe opłaty uzupełnia się osobno."),
-            "Taryfa bazowa [PLN]": st.column_config.NumberColumn(format="%.2f", help="Pełna kwota standardowych opłat. Puste pole oznacza brak płatnych kilometrów lub taryfy."),
-            "Dopłaty [PLN]": st.column_config.NumberColumn(min_value=0.0),
-            "Pełna kwota z kalkulatora [PLN]": st.column_config.NumberColumn(min_value=0.0, help="Zastępuje taryfę bazową i dopłaty. Wpisz pełną kwotę za całą trasę tego pojazdu, w tym odcinki puste."),
-        })
-    st.session_state[f"quotes_{quote_signature}"] = quote_frame.to_dict("records")
-    fees_confirmed = st.checkbox("Zapoznałem się z zakresem opłat", help="Brakujące opłaty zostaną wskazane w wynikach. Pełna kwota z kalkulatora zastępuje częściową taryfę i dopłaty.", key="ui_fees_confirmed")
-    if st.button("Oblicz rekomendacje", type="primary"):
-        if not available_vehicles:
-            st.error("Brak pojazdów zgodnych z temperaturą, rampą i DMC.")
-            st.stop()
+        st.subheader("Opłaty dla pojazdów")
+        st.caption("Tabela zawiera znaną część opłat. Brak taryfy lub płatnego dystansu oznacza koszt częściowy i pozwala kontynuować. Opcjonalnie wpisz pełną kwotę z kalkulatora. Uwzględnij winiety, koncesje, mosty i tunele. Kwoty w PLN na jeden pojazd.")
         try:
             validate_fleet(vehicles)
         except (ValueError, TypeError) as error:
             st.error(str(error))
             st.stop()
-        if not fees_confirmed:
-            st.error("Potwierdź sprawdzenie opłat dodatkowych.")
-            st.stop()
-        toll_by_vehicle = {vehicle["id"]: 0.0 for vehicle in vehicles}
-        toll_missing_by_vehicle = {}
-        for row in quote_frame.to_dict("records"):
-            override = row["Pełna kwota z kalkulatora [PLN]"]
-            amount = None
-            if pd.notna(override):
-                amount = override
-            else:
-                vehicle = next(vehicle for vehicle in available_vehicles if vehicle["id"] == row["id"])
-                amount = vehicle_toll_quote(vehicle, segments, travel_date, tariffs)["known_amount_pln"] + row["Dopłaty [PLN]"]
-            if amount is None or not math.isfinite(float(amount)) or amount < 0:
-                st.error("Wpisana kwota opłat musi być nieujemną liczbą.")
+        available_vehicles = [vehicle for vehicle in vehicles if
+            (bool(vehicle.get("temperature_controlled", False)) == temperature)
+            and (has_ramp or vehicle["tail_lift"])
+            and (not use_max_dmc or vehicle["dmc_t"] <= max_dmc)]
+        tariffs = load_json("toll_rates.json")
+        quote_rows = []
+        for vehicle in available_vehicles:
+            quote = vehicle_toll_quote(vehicle, segments, travel_date, tariffs)
+            rate_labels = []
+            for country, road_class in dict.fromkeys((segment["country"], segment["road_class"]) for segment in segments):
+                rate = published_rate(vehicle, country, road_class, travel_date, tariffs)
+                currency = tariffs.get(country, {}).get("currency", "")
+                label = f"{country} {road_class}" if country == "PL" else country
+                rate_labels.append(f"{label} — {rate:g} {currency}/km" if rate is not None else f"{label} — taryfa do uzupełnienia")
+            status = []
+            if quote["missing_distance_countries"]:
+                status.append("Brak płatnych km — " + ", ".join(quote["missing_distance_countries"]))
+            if quote["missing_tariff_countries"]:
+                status.append("Brak taryfy dla daty i klasy — " + ", ".join(quote["missing_tariff_countries"]))
+            quote_rows.append({
+                "id": vehicle["id"], "Pojazd": vehicle["name"],
+                "Stawki za km": " · ".join(rate_labels),
+                "Taryfa bazowa [PLN]": quote["amount_pln"],
+                "Dopłaty [PLN]": 0.0, "Pełna kwota z kalkulatora [PLN]": None,
+                "Źródło kwoty ręcznej": "",
+                "Zakres": ". ".join(status) if status else "Uzupełniona taryfa odcinków standardowych",
+            })
+        quote_signature = hashlib.sha256(json.dumps([vehicles, segments, str(travel_date), temperature, has_ramp, use_max_dmc, max_dmc], sort_keys=True).encode()).hexdigest()[:12]
+        saved_quotes = {row["id"]: row for row in st.session_state.get(f"quotes_{quote_signature}", [])}
+        for row in quote_rows:
+            for field in ("Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]", "Źródło kwoty ręcznej"):
+                row[field] = saved_quotes.get(row["id"], {}).get(field, row[field])
+        quote_data = pd.DataFrame(quote_rows, columns=["id", "Pojazd", "Stawki za km", "Taryfa bazowa [PLN]", "Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]", "Źródło kwoty ręcznej", "Zakres"])
+        for field in ("Taryfa bazowa [PLN]", "Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]"):
+            quote_data[field] = pd.to_numeric(quote_data[field], errors="coerce").astype(float)
+        quote_frame = st.data_editor(quote_data,
+            key=f"ui_quotes_v2_{quote_signature}", width="stretch", hide_index=True,
+            disabled=["id", "Pojazd", "Stawki za km", "Taryfa bazowa [PLN]", "Zakres"],
+            column_config={
+                "id": None,
+                "Stawki za km": st.column_config.TextColumn(help="Opublikowane stawki dla klasy pojazdu. Do obliczenia kwoty potrzebny jest jeszcze płatny dystans. Zero dotyczy tej taryfy HGV, pozostałe opłaty uzupełnia się osobno."),
+                "Taryfa bazowa [PLN]": st.column_config.NumberColumn(format="%.2f", help="Pełna kwota standardowych opłat. Puste pole oznacza brak płatnych kilometrów lub taryfy."),
+                "Dopłaty [PLN]": st.column_config.NumberColumn(min_value=0.0),
+                "Pełna kwota z kalkulatora [PLN]": st.column_config.NumberColumn(min_value=0.0, help="Zastępuje taryfę bazową i dopłaty. Wpisz pełną kwotę za całą trasę tego pojazdu, w tym odcinki puste."),
+            })
+        st.session_state[f"quotes_{quote_signature}"] = quote_frame.to_dict("records")
+        fees_confirmed = st.checkbox("Zapoznałem się z zakresem opłat", help="Brakujące opłaty zostaną wskazane w wynikach. Pełna kwota z kalkulatora zastępuje częściową taryfę i dopłaty.", key="ui_fees_confirmed")
+        if st.button("Oblicz rekomendacje", type="primary"):
+            if not available_vehicles:
+                st.error("Brak pojazdów zgodnych z temperaturą, rampą i DMC.")
                 st.stop()
-            if pd.notna(override) and (pd.isna(row["Źródło kwoty ręcznej"]) or not str(row["Źródło kwoty ręcznej"]).strip()):
-                st.error("Podaj źródło ręcznie wprowadzonej kwoty.")
+            try:
+                validate_fleet(vehicles)
+            except (ValueError, TypeError) as error:
+                st.error(str(error))
                 st.stop()
-            toll_by_vehicle[row["id"]] = float(amount)
-            if pd.isna(override):
-                vehicle = next(vehicle for vehicle in available_vehicles if vehicle["id"] == row["id"])
-                toll_missing_by_vehicle[row["id"]] = vehicle_toll_quote(vehicle, segments, travel_date, tariffs)["missing_countries"]
-        profiles = [country_by_code[code] for code in selected_codes]
-        cargo = Cargo(weight, int(pallets), unit_length, unit_width, unit_height, int(units), stackable, cargo_value, temperature, pallet_height)
-        deadline_eta_hours = None
-        deadline_label = None
-        if use_deadline:
-            if deadline_mode == "Data i godzina przyjazdu":
-                departure_at = datetime.combine(departure_date, departure_time)
-                deadline_at = datetime.combine(deadline_date, deadline_time)
-                deadline_eta_hours = (deadline_at - departure_at).total_seconds() / 3600
-                deadline_label = deadline_at.strftime("%d.%m.%Y %H:%M")
-                if deadline_eta_hours <= 0:
-                    st.error("Deadline musi wypadać po planowanym wyjeździe.")
+            if not fees_confirmed:
+                st.error("Potwierdź sprawdzenie opłat dodatkowych.")
+                st.stop()
+            toll_by_vehicle = {vehicle["id"]: 0.0 for vehicle in vehicles}
+            toll_missing_by_vehicle = {}
+            for row in quote_frame.to_dict("records"):
+                override = row["Pełna kwota z kalkulatora [PLN]"]
+                amount = None
+                if pd.notna(override):
+                    amount = override
+                else:
+                    vehicle = next(vehicle for vehicle in available_vehicles if vehicle["id"] == row["id"])
+                    amount = vehicle_toll_quote(vehicle, segments, travel_date, tariffs)["known_amount_pln"] + row["Dopłaty [PLN]"]
+                if amount is None or not math.isfinite(float(amount)) or amount < 0:
+                    st.error("Wpisana kwota opłat musi być nieujemną liczbą.")
                     st.stop()
-            else:
-                deadline_eta_hours = max_delivery_time
-                deadline_label = f"≤ {max_delivery_time:.2f} h od wyjazdu"
-        total_weight = cost_weight + time_weight + co2_weight + utilization_weight + delay_risk_weight
-        if total_weight == 0:
-            st.error("Ustaw co najmniej jeden priorytet większy od zera.")
-            st.stop()
-        weights = {
-            "cost": cost_weight / total_weight,
-            "time": time_weight / total_weight,
-            "co2": co2_weight / total_weight,
-            "utilization": utilization_weight / total_weight,
-            "delay_risk": delay_risk_weight / total_weight,
-        }
-        metric_inputs = {"distance_km": distance_km, "country_profiles": profiles, "international_or_cabotage": international, "fuel_price_pln": fuel_price, "driver_rate_multiplier": driver_multiplier, "toll_pln_per_heavy_km": toll_rate, "allow_ten_hour_day": ten_hour_day, "operation_hours": operation_hours, "empty_distance_km": empty_distance, "country_toll_segments": country_toll_segments, "toll_by_vehicle": toll_by_vehicle, "toll_missing_by_vehicle": toll_missing_by_vehicle}
-        all_configurations = enumerate_feasible_configurations(vehicles, cargo, max_dmc if use_max_dmc else None, not has_ramp, max_vehicles, metric_inputs)
-        configurations = [
-            configuration for configuration in all_configurations
-            if (not use_budget or configuration["total_cost_pln"] <= max_budget)
-            and (deadline_eta_hours is None or configuration["eta_hours"] <= deadline_eta_hours)
-        ]
-        delay_model = load_delay_model()
-        risks = configurations_delay_risk(
-            delay_model, configurations, distance_km=distance_km,
-            country_count=len(selected_codes), international=international,
-            operation_hours=operation_hours, empty_distance_km=empty_distance,
-            temperature_controlled=temperature, month=travel_date.month,
-        )
-        configurations = [{**configuration, "delay_risk_pct": risk} for configuration, risk in zip(configurations, risks)]
-        ranked = apply_topsis(configurations, weights)
-        recommendations = select_recommendations(ranked)
+                if pd.notna(override) and (pd.isna(row["Źródło kwoty ręcznej"]) or not str(row["Źródło kwoty ręcznej"]).strip()):
+                    st.error("Podaj źródło ręcznie wprowadzonej kwoty.")
+                    st.stop()
+                toll_by_vehicle[row["id"]] = float(amount)
+                if pd.isna(override):
+                    vehicle = next(vehicle for vehicle in available_vehicles if vehicle["id"] == row["id"])
+                    toll_missing_by_vehicle[row["id"]] = vehicle_toll_quote(vehicle, segments, travel_date, tariffs)["missing_countries"]
+            profiles = [country_by_code[code] for code in selected_codes]
+            cargo = Cargo(weight, int(pallets), unit_length, unit_width, unit_height, int(units), stackable, cargo_value, temperature, pallet_height)
+            deadline_eta_hours = None
+            deadline_label = None
+            if use_deadline:
+                if deadline_mode == "Data i godzina przyjazdu":
+                    departure_at = datetime.combine(departure_date, departure_time)
+                    deadline_at = datetime.combine(deadline_date, deadline_time)
+                    deadline_eta_hours = (deadline_at - departure_at).total_seconds() / 3600
+                    deadline_label = deadline_at.strftime("%d.%m.%Y %H:%M")
+                    if deadline_eta_hours <= 0:
+                        st.error("Deadline musi wypadać po planowanym wyjeździe.")
+                        st.stop()
+                else:
+                    deadline_eta_hours = max_delivery_time
+                    deadline_label = f"≤ {max_delivery_time:.2f} h od wyjazdu"
+            total_weight = cost_weight + time_weight + co2_weight + utilization_weight + delay_risk_weight
+            if total_weight == 0:
+                st.error("Ustaw co najmniej jeden priorytet większy od zera.")
+                st.stop()
+            weights = {
+                "cost": cost_weight / total_weight,
+                "time": time_weight / total_weight,
+                "co2": co2_weight / total_weight,
+                "utilization": utilization_weight / total_weight,
+                "delay_risk": delay_risk_weight / total_weight,
+            }
+            metric_inputs = {"distance_km": distance_km, "country_profiles": profiles, "international_or_cabotage": international, "fuel_price_pln": fuel_price, "driver_rate_multiplier": driver_multiplier, "toll_pln_per_heavy_km": toll_rate, "allow_ten_hour_day": ten_hour_day, "operation_hours": operation_hours, "empty_distance_km": empty_distance, "country_toll_segments": country_toll_segments, "toll_by_vehicle": toll_by_vehicle, "toll_missing_by_vehicle": toll_missing_by_vehicle}
+            all_configurations = enumerate_feasible_configurations(vehicles, cargo, max_dmc if use_max_dmc else None, not has_ramp, max_vehicles, metric_inputs)
+            configurations = [
+                configuration for configuration in all_configurations
+                if (not use_budget or configuration["total_cost_pln"] <= max_budget)
+                and (deadline_eta_hours is None or configuration["eta_hours"] <= deadline_eta_hours)
+            ]
+            delay_model = load_delay_model()
+            risks = configurations_delay_risk(
+                delay_model, configurations, distance_km=distance_km,
+                country_count=len(selected_codes), international=international,
+                operation_hours=operation_hours, empty_distance_km=empty_distance,
+                temperature_controlled=temperature, month=travel_date.month,
+            )
+            configurations = [{**configuration, "delay_risk_pct": risk} for configuration, risk in zip(configurations, risks)]
+            ranked = apply_topsis(configurations, weights)
+            recommendations = select_recommendations(ranked)
 
 
-        st.session_state.result_bundle = {
-            "ranked": ranked,
-            "recommendations": recommendations,
-            "all_configurations": all_configurations,
-            "delay_model": delay_model,
-            "cargo": cargo,
-            "vehicles": vehicles,
-            "profiles": profiles,
-            "use_budget": use_budget,
-            "max_budget": max_budget,
-            "use_deadline": use_deadline,
-            "deadline_label": deadline_label,
-            "deadline_eta_hours": deadline_eta_hours,
-            "toll_by_vehicle": toll_by_vehicle,
-            "toll_missing_by_vehicle": toll_missing_by_vehicle,
-        }
-        open_step(3)
-        st.rerun()
-    st.stop()
+            st.session_state.result_bundle = {
+                "ranked": ranked,
+                "recommendations": recommendations,
+                "all_configurations": all_configurations,
+                "delay_model": delay_model,
+                "cargo": cargo,
+                "vehicles": vehicles,
+                "profiles": profiles,
+                "use_budget": use_budget,
+                "max_budget": max_budget,
+                "use_deadline": use_deadline,
+                "deadline_label": deadline_label,
+                "deadline_eta_hours": deadline_eta_hours,
+                "toll_by_vehicle": toll_by_vehicle,
+                "toll_missing_by_vehicle": toll_missing_by_vehicle,
+            }
+            open_step(3)
+            st.rerun()
+        st.stop()
 
 ranked = st.session_state.result_bundle["ranked"]
 recommendations = st.session_state.result_bundle["recommendations"]
@@ -725,4 +752,5 @@ with details_tab:
             st.warning("Model zastosował dzień 10 h. W rzeczywistości przedłużenie do 10 h wolno zastosować najwyżej dwa razy w tygodniu.")
         for profile in profiles:
             st.write(f"**{profile['name']}**: {profile['toll_note']} {profile['restriction_note']}")
+
 

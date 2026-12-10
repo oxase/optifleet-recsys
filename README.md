@@ -29,8 +29,8 @@ python -m streamlit run app.py
 
 ## Interfejs
 
-1. Najpierw widoczna jest **Trasa**. Formularz miast wyszukuje po Enterze lub przycisku. Po potwierdzeniu pojawiają się **Ekonomia** i odcinki płatne, w dotychczasowych miejscach. Kurs EUR/PLN jest wspólny dla całej wyceny.
-2. **Planowanie przewozu** odsłania kolejno ładunek, ograniczenia odbiorcy oraz rozwinięte priorytety i pozostałe ustawienia. Przejścia ustawiają widok na górze strony, a odsłonięcie priorytetów przewija do tej sekcji. Zmiana wcześniejszych danych wymaga ponownego potwierdzenia ich sekcji.
+1. Najpierw widoczna jest **Trasa**. Formularz miast wyszukuje po Enterze lub przycisku. Mapa zajmuje prawą kolumnę obok danych trasy. Po potwierdzeniu pod tym układem pojawiają się **Ekonomia** i odcinki płatne. Kurs EUR/PLN jest wspólny dla całej wyceny.
+2. **Planowanie przewozu** odsłania kolejno ładunek, ograniczenia odbiorcy oraz rozwinięte priorytety i pozostałe ustawienia. Przejścia łagodnie przewijają na górę strony, a pierwsze odsłonięcie priorytetów przewija do tej sekcji. Zmiana suwaków priorytetów zachowuje położenie widoku. Zmiana wcześniejszych danych wymaga ponownego potwierdzenia ich sekcji.
 3. Przycisk **Oblicz rekomendacje** uruchamia dobór i ML. Dopiero wtedy dostępne są **Rekomendacje** oraz **Model AI i założenia**. Przyciski edycji przywracają poprzednie dane.
 
 Wyniki są przechowywane w sesji. Miary wykresu przełączają się w przeglądarce przez menu Plotly, bez ponownego uruchamiania doboru i predykcji. Wykres obejmuje pierwszych 30 pozycji, a tabela cały ranking.
@@ -89,3 +89,6 @@ Tabela opłat pokazuje stawki za kilometr dla każdego typu pojazdu. Pełna kwot
 OSRM nie rozpoznaje wiarygodnie płatnych kilometrów, dlatego pola startują puste. Jawne zero oznacza potwierdzony brak płatnego dystansu. Brak danych nie jest uznawany za potwierdzoną zerową opłatę. W wynikach widoczna jest lista krajów wymagających uzupełnienia. Ręczna pełna kwota z kalkulatora domyka zakres opłat danego pojazdu.
 
 Zwykły ładunek korzysta wyłącznie z pojazdów bez chłodni. Kontrola temperatury wybiera wyłącznie chłodnie. Katalog zawiera chłodnie 3,5/7,5/12/18 t z windą oraz zestaw chłodniczy 40 t. Parametry nowych pozycji są scenariuszami edukacyjnymi i wymagają danych pojazdu.
+
+Sekcje odsłaniają się z krótką animacją zanikania przezroczystości i przesunięcia. Ustawienie systemowe ograniczenia animacji wyłącza efekt oraz płynne przewijanie. Jednorazowe polecenie przewinięcia ma stały kontener, dzięki czemu zwykłe edycje nie przesuwają kolejnych sekcji.
+
