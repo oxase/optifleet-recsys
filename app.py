@@ -16,7 +16,7 @@ from src.delay_model import configurations_delay_risk, risk_level, train_delay_m
 from src.fleet_optimizer import enumerate_feasible_configurations, validate_fleet
 from src.recommender_engine import additional_services, apply_topsis, select_recommendations
 from src.routing_service import osrm_route
-from src.toll_calculator import vehicle_toll_quote
+from src.toll_calculator import published_rate, vehicle_toll_quote
 
 
 ROOT = Path(__file__).parent
@@ -461,20 +461,40 @@ if st.session_state.wizard_step == 2:
     quote_rows = []
     for vehicle in available_vehicles:
         quote = vehicle_toll_quote(vehicle, segments, travel_date, tariffs)
+        rate_labels = []
+        for country, road_class in dict.fromkeys((segment["country"], segment["road_class"]) for segment in segments):
+            rate = published_rate(vehicle, country, road_class, travel_date, tariffs)
+            currency = tariffs.get(country, {}).get("currency", "")
+            label = f"{country} {road_class}" if country == "PL" else country
+            rate_labels.append(f"{label} — {rate:g} {currency}/km" if rate is not None else f"{label} — taryfa do uzupełnienia")
+        status = []
+        if quote["missing_distance_countries"]:
+            status.append("Brak płatnych km — " + ", ".join(quote["missing_distance_countries"]))
+        if quote["missing_tariff_countries"]:
+            status.append("Brak taryfy dla daty i klasy — " + ", ".join(quote["missing_tariff_countries"]))
         quote_rows.append({
             "id": vehicle["id"], "Pojazd": vehicle["name"],
-            "Taryfa bazowa [PLN]": quote["known_amount_pln"],
+            "Stawki za km": " · ".join(rate_labels),
+            "Taryfa bazowa [PLN]": quote["amount_pln"],
             "Dopłaty [PLN]": 0.0, "Pełna kwota z kalkulatora [PLN]": None,
             "Źródło kwoty ręcznej": "",
-            "Zakres": "Brak pełnych danych — " + ", ".join(quote["missing_countries"]) if quote["missing_countries"] else "Uzupełniona taryfa odcinków standardowych",
+            "Zakres": ". ".join(status) if status else "Uzupełniona taryfa odcinków standardowych",
         })
     quote_signature = hashlib.sha256(json.dumps([vehicles, segments, str(travel_date), temperature, has_ramp, use_max_dmc, max_dmc], sort_keys=True).encode()).hexdigest()[:12]
-    quote_rows = st.session_state.get(f"quotes_{quote_signature}", quote_rows)
-    quote_frame = st.data_editor(pd.DataFrame(quote_rows, columns=["id", "Pojazd", "Taryfa bazowa [PLN]", "Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]", "Źródło kwoty ręcznej", "Zakres"]),
-        key=f"ui_quotes_{quote_signature}", width="stretch", hide_index=True,
-        disabled=["id", "Pojazd", "Taryfa bazowa [PLN]", "Zakres"],
+    saved_quotes = {row["id"]: row for row in st.session_state.get(f"quotes_{quote_signature}", [])}
+    for row in quote_rows:
+        for field in ("Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]", "Źródło kwoty ręcznej"):
+            row[field] = saved_quotes.get(row["id"], {}).get(field, row[field])
+    quote_data = pd.DataFrame(quote_rows, columns=["id", "Pojazd", "Stawki za km", "Taryfa bazowa [PLN]", "Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]", "Źródło kwoty ręcznej", "Zakres"])
+    for field in ("Taryfa bazowa [PLN]", "Dopłaty [PLN]", "Pełna kwota z kalkulatora [PLN]"):
+        quote_data[field] = pd.to_numeric(quote_data[field], errors="coerce").astype(float)
+    quote_frame = st.data_editor(quote_data,
+        key=f"ui_quotes_v2_{quote_signature}", width="stretch", hide_index=True,
+        disabled=["id", "Pojazd", "Stawki za km", "Taryfa bazowa [PLN]", "Zakres"],
         column_config={
             "id": None,
+            "Stawki za km": st.column_config.TextColumn(help="Opublikowane stawki dla klasy pojazdu. Do obliczenia kwoty potrzebny jest jeszcze płatny dystans. Zero dotyczy tej taryfy HGV, pozostałe opłaty uzupełnia się osobno."),
+            "Taryfa bazowa [PLN]": st.column_config.NumberColumn(format="%.2f", help="Pełna kwota standardowych opłat. Puste pole oznacza brak płatnych kilometrów lub taryfy."),
             "Dopłaty [PLN]": st.column_config.NumberColumn(min_value=0.0),
             "Pełna kwota z kalkulatora [PLN]": st.column_config.NumberColumn(min_value=0.0, help="Zastępuje taryfę bazową i dopłaty. Wpisz pełną kwotę za całą trasę tego pojazdu, w tym odcinki puste."),
         })
@@ -499,8 +519,9 @@ if st.session_state.wizard_step == 2:
             amount = None
             if pd.notna(override):
                 amount = override
-            elif pd.notna(row["Taryfa bazowa [PLN]"]):
-                amount = row["Taryfa bazowa [PLN]"] + row["Dopłaty [PLN]"]
+            else:
+                vehicle = next(vehicle for vehicle in available_vehicles if vehicle["id"] == row["id"])
+                amount = vehicle_toll_quote(vehicle, segments, travel_date, tariffs)["known_amount_pln"] + row["Dopłaty [PLN]"]
             if amount is None or not math.isfinite(float(amount)) or amount < 0:
                 st.error("Wpisana kwota opłat musi być nieujemną liczbą.")
                 st.stop()

@@ -47,6 +47,11 @@ def complete_cargo(app):
     assert not app.expander
     click(app, "Potwierdź ograniczenia odbiorcy")
     assert any(expander.label == "Priorytety użytkownika" and expander.proto.expanded for expander in app.expander)
+    quote_table = next(frame.value for frame in app.dataframe if "Stawki za km" in frame.value.columns)
+    assert quote_table["Pełna kwota z kalkulatora [PLN]"].dtype.kind == "f"
+    missing_distance = quote_table["Zakres"].str.contains("Brak płatnych km", na=False)
+    assert quote_table.loc[missing_distance, "Taryfa bazowa [PLN]"].isna().all()
+    assert quote_table["Stawki za km"].str.contains("PL A/S").any()
     app.checkbox(key="ui_fees_confirmed").check()
     click(app, "Oblicz rekomendacje")
     assert app.session_state["wizard_step"] == 3

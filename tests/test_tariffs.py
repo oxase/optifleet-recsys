@@ -93,6 +93,8 @@ def test_missing_distance_preserves_known_cost_without_claiming_complete_quote()
     assert quote["amount_pln"] is None
     assert quote["known_amount_pln"] == 69.6
     assert quote["missing_countries"] == ["DE", "FR"]
+    assert quote["missing_distance_countries"] == ["DE"]
+    assert quote["missing_tariff_countries"] == ["FR"]
 
 
 def test_unknown_tolls_are_carried_into_configuration():

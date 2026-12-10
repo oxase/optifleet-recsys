@@ -84,6 +84,8 @@ pytest -q
 
 ## Uzupełnianie danych i zakres wyniku
 
+Tabela opłat pokazuje stawki za kilometr dla każdego typu pojazdu. Pełna kwota taryfy bazowej pozostaje pusta do uzupełnienia wymaganych danych. Status rozróżnia brak płatnego dystansu oraz brak taryfy dla daty i klasy. W obliczeniu częściowym zachowywane są opłaty za już znane odcinki. Puste pola kwot są liczbowe i pozostają puste w edytorze.
+
 OSRM nie rozpoznaje wiarygodnie płatnych kilometrów, dlatego pola startują puste. Jawne zero oznacza potwierdzony brak płatnego dystansu. Brak danych nie jest uznawany za potwierdzoną zerową opłatę. W wynikach widoczna jest lista krajów wymagających uzupełnienia. Ręczna pełna kwota z kalkulatora domyka zakres opłat danego pojazdu.
 
 Zwykły ładunek korzysta wyłącznie z pojazdów bez chłodni. Kontrola temperatury wybiera wyłącznie chłodnie. Katalog zawiera chłodnie 3,5/7,5/12/18 t z windą oraz zestaw chłodniczy 40 t. Parametry nowych pozycji są scenariuszami edukacyjnymi i wymagają danych pojazdu.

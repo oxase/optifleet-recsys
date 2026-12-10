@@ -32,16 +32,20 @@ def published_rate(vehicle: dict, country: str, road_class: str, travel_date: da
 def vehicle_toll_quote(vehicle: dict, segments: list[dict], travel_date: date, tariffs: dict) -> dict:
     total = 0.0
     missing = []
+    missing_distance = []
+    missing_tariff = []
     for segment in segments:
         rate = published_rate(vehicle, segment["country"], segment["road_class"], travel_date, tariffs)
         if rate is None:
             missing.append(segment["country"])
+            missing_tariff.append(segment["country"])
             continue
         if rate == 0:
             continue
         distances = [segment["paid_km"], segment["empty_paid_km"]]
         if any(value is None or math.isnan(float(value)) for value in distances):
             missing.append(segment["country"])
+            missing_distance.append(segment["country"])
         km = sum(float(value) for value in distances if value is not None and not math.isnan(float(value)))
         fx = float(segment["fx"])
         if not math.isfinite(km) or km < 0 or not math.isfinite(fx) or fx <= 0:
@@ -51,4 +55,6 @@ def vehicle_toll_quote(vehicle: dict, segments: list[dict], travel_date: date, t
         "amount_pln": None if missing else round(total, 2),
         "known_amount_pln": round(total, 2),
         "missing_countries": sorted(set(missing)),
+        "missing_distance_countries": sorted(set(missing_distance)),
+        "missing_tariff_countries": sorted(set(missing_tariff)),
     }
