@@ -15,7 +15,7 @@
     "heavy_speed_cap_kph": 999,
     "light_speed_cap_kph": 999,
     "toll_model": "Lkw-Maut — opłata dystansowa dla właściwych klas pojazdów",
-    "toll_url": "https://www.toll-collect.de/en/toll_collect/unternehmenskunden/maut_tarife/maut_tarife.html",
+    "toll_url": "https://www.toll-collect.de/en/toll_collect/bezahlen/maut_tarife/p1745_mauttarife_07_2024.html",
     "toll_note": "Lkw-Maut: opłata zależna m.in. od dopuszczalnej masy technicznej, osi i klasy CO2; użyj aktualnego kalkulatora Toll Collect.",
     "restriction_note": "Sprawdź lokalne zakazy, strefy ekologiczne i warunki wjazdu do miasta."
   },
@@ -54,9 +54,10 @@
     "name": "Niderlandy",
     "heavy_speed_cap_kph": 999,
     "light_speed_cap_kph": 999,
-    "toll_model": "Brak jednej ogólnokrajowej taryfy HGV w modelu",
-    "toll_url": "https://transport.ec.europa.eu/transport-modes/road/road-charging_en",
-    "toll_note": "Sprawdź aktualne opłaty i opłaty miejskie dla konkretnej trasy.",
+    "toll_model": "Vrachtwagenheffing — opłata kilometrowa od 1 lipca 2026 r.",
+    "toll_url": "https://www.vrachtwagenheffing.nl/dit-gaat-u-betalen",
+    "toll_note": "Stawka zależy od masy technicznej, klasy Euro i CO₂ oraz daty przejazdu. Wprowadź pełną kwotę z aktualnego kalkulatora.",
     "restriction_note": "Sprawdź strefy zeroemisyjne oraz ograniczenia miejskie."
   }
 ]
+

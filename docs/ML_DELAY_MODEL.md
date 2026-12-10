@@ -21,3 +21,8 @@ Ważność cech jest pokazywana w interfejsie, dlatego rekomendacja pozostaje cz
 ## Ograniczenia
 
 To demonstracja ML na danych syntetycznych, nie model produkcyjny. Wyniki walidacji potwierdzają tylko zdolność uczenia wzorca zaszytego w generatorze. Przed użyciem biznesowym model trzeba wytrenować na historycznych zleceniach z rzeczywistą definicją opóźnienia, datą odbioru, ruchem drogowym, pogodą, granicami i dostępnością kierowców.
+
+# Obliczanie wsadowe — aktualizacja 10.12.2026
+
+Interfejs przekazuje cechy wszystkich konfiguracji do jednego wywołania predict_proba. Test porównuje wynik z dotychczasową predykcją pojedynczej konfiguracji. Cechy i sposób treningu pozostają zgodne z opisem poniżej. Miesiąc pochodzi z daty przejazdu wskazanej w kroku pierwszym. Obliczenie odbywa się po potwierdzeniu zlecenia, a wynik jest przechowywany w sesji.
+

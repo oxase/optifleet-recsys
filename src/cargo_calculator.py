@@ -19,6 +19,7 @@ class Cargo:
     stackable: bool
     cargo_value_pln: float
     temperature_controlled: bool
+    pallet_height_m: float = 1.2
 
     @property
     def floor_units(self) -> int:
@@ -46,7 +47,7 @@ class Cargo:
     @property
     def pallet_volume_m3(self) -> float:
         # 1.2 m is a declared conservative default height for an EPAL unit load.
-        return self.pallets * EPAL_LENGTH_M * EPAL_WIDTH_M * 1.2
+        return self.pallets * EPAL_LENGTH_M * EPAL_WIDTH_M * self.pallet_height_m
 
     @property
     def required_volume_m3(self) -> float:
@@ -56,14 +57,19 @@ class Cargo:
     def max_unit_dimensions(self) -> tuple[float, float, float]:
         if self.units > 0:
             return self.unit_length_m, self.unit_width_m, self.unit_height_m
-        return EPAL_LENGTH_M, EPAL_WIDTH_M, 1.2
+        return EPAL_LENGTH_M, EPAL_WIDTH_M, self.pallet_height_m
 
 
 def vehicle_accepts_single_unit(vehicle: dict, cargo: Cargo) -> bool:
     """Checks one custom unit. Rotation on the loading floor is allowed."""
     length, width, height = cargo.max_unit_dimensions
+    if cargo.units > 1 and cargo.floor_units < cargo.units:
+        height *= 2
+    if cargo.pallets:
+        height = max(height, cargo.pallet_height_m)
     floor_fits = (
         (length <= vehicle["interior_length_m"] and width <= vehicle["interior_width_m"])
         or (width <= vehicle["interior_length_m"] and length <= vehicle["interior_width_m"])
     )
     return floor_fits and height <= vehicle["interior_height_m"]
+

@@ -57,6 +57,8 @@ def estimate_single_driver_time(
         remaining -= driving_day
         if remaining > 1e-9:
             rests += rest_duration
+        # The interface permits one extended day for this trip.
+        daily_limit = 9.0
     return TimeEstimate(driving, breaks, rests, operation_hours, True)
 
 
@@ -93,6 +95,7 @@ def estimate_configuration_metrics(
     operation_hours: float,
     empty_distance_km: float = 0.0,
     country_toll_segments: list[dict] | None = None,
+    toll_by_vehicle: dict[str, float] | None = None,
 ) -> dict:
     individual_times: list[TimeEstimate] = []
     fuel_litres = 0.0
@@ -118,7 +121,9 @@ def estimate_configuration_metrics(
         fuel_litres += litres
         maintenance += vehicle_km * vehicle["maintenance_pln_per_km"] * count
         dispatch += vehicle["dispatch_fee_pln"] * count
-        if vehicle["dmc_t"] > 3.5:
+        if toll_by_vehicle is not None:
+            toll += toll_by_vehicle[vehicle["id"]] * count
+        elif vehicle["dmc_t"] > 3.5:
             if country_toll_segments:
                 rate_key = "rate_over_12_local_per_km" if vehicle["dmc_t"] >= 12 else "rate_35_to_12_local_per_km"
                 toll += sum(
@@ -153,3 +158,4 @@ def estimate_configuration_metrics(
         "tacho_applies": any(delivery.tacho_applies for delivery, _, _ in individual_times),
         "daily_rest_hours": max(delivery.daily_rest_hours for delivery, _, _ in individual_times),
     }
+

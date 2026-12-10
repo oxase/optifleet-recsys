@@ -11,8 +11,8 @@ Edukacyjny system rekomendacyjny dla doboru transportu drogowego w Polsce i Euro
 - Symuluje czas jazdy jednego kierowcy zgodnie z uproszczonym modelem 4,5 h / 45 min / 9 h (opcjonalnie 10 h) i odpoczynkiem dziennym.
 - Pokazuje mapę z przebiegiem OSRM, proponuje kraje trasy oraz automatycznie zaznacza przewóz międzynarodowy; użytkownik zawsze może poprawić wynik.
 - Uwzględnia różne spalanie i stawki kierowców dla każdego typu pojazdu, koszt zmienny, koszt podstawienia, puste kilometry oraz edytowalne oszacowanie opłat drogowych.
-- Pozwala rozbić opłaty drogowe na kraje trasy: osobne kilometry, walutę, kurs, stawkę dla 3,5–<12 t i ≥12 t oraz status weryfikacji stawki.
-- Zawiera 11 przykładowych pojazdów, w tym bus kontenerowy i plandekę, solówki 7,5/12/18 t, naczepy standard/firanka/Mega oraz chłodnie 18 t i 13,6 m. Katalog jest edytowalny w interfejsie dla bieżącej sesji.
+- Rozlicza opłaty osobno dla każdego typu pojazdu, kraju, klasy drogi PL oraz płatnych kilometrów z ładunkiem i na pusto.
+- Zawiera 12 przykładowych pojazdów, w tym furgon do małych ładunków, bus kontenerowy i plandekę, solówki 7,5/12/18 t, naczepy standard/firanka/Mega oraz chłodnie 18 t i 13,6 m. Katalog jest edytowalny w interfejsie dla bieżącej sesji.
 - Oblicza emisję CO2e na podstawie zużycia paliwa oraz szereguje warianty metodą TOPSIS.
 - Zawiera moduł ML: `RandomForestClassifier` przewiduje ryzyko opóźnienia operacyjnego dla każdego wariantu. Model jest uczony na reprodukowalnych danych syntetycznych i wynik ryzyka jest dodatkowym kryterium rankingu TOPSIS.
 - Zgłasza niezbędne i opcjonalne usługi dodatkowe.
@@ -29,16 +29,17 @@ python -m streamlit run app.py
 
 ## Interfejs
 
-- **Planowanie przewozu** zawiera dane ładunku i ograniczenia dostawy. Priorytety, katalog pojazdów i opłaty per kraj są rozwijane na żądanie.
-- **Rekomendacje** pokazują karty z kosztem, czasem, emisją, ryzykiem ML i wynikiem TOPSIS, pełny ranking oraz wykres z wyborem jednej miary. Mapa trasy OSRM znajduje się w rozwijanej sekcji.
-- **Model AI i założenia** zawiera metryki modelu, ważność cech, parametry floty i ograniczenia kalkulacji.
-- Trasa i ekonomia są dostępne w panelu bocznym. Wyniki przeliczają się automatycznie po zmianie parametrów, także po przejściu między zakładkami.
+1. **Trasa i ekonomia** otwierają się na głównej stronie. Użytkownik podaje trasę, ogląda mapę OSRM, uzupełnia koszty, datę przejazdu i kilometry odcinków płatnych.
+2. Po potwierdzeniu otwiera się **Planowanie przewozu** z ładunkiem, ograniczeniami i domyślnie rozwiniętymi priorytetami. Można edytować katalog i dopłaty drogowe dla każdego typu pojazdu.
+3. Przycisk **Oblicz rekomendacje** uruchamia dobór i ML. Dopiero wtedy dostępne są **Rekomendacje** oraz **Model AI i założenia**. Przyciski edycji przywracają poprzednie dane.
+
+Wyniki są przechowywane w sesji. Miary wykresu przełączają się w przeglądarce przez menu Plotly, bez ponownego uruchamiania doboru i predykcji. Wykres obejmuje pierwszych 30 pozycji, a tabela cały ranking.
 
 ## Dane i źródła
 
 - `data/fleet_catalog.json` zawiera jawne, przykładowe parametry konkretnych typów zabudów. DMC nie jest ładownością — algorytm używa pola `payload_kg`.
 - `data/european_countries.json` zawiera wszystkie państwa Europy widoczne w formularzu. `data/country_profiles.json` zawiera obecnie zweryfikowane profile przykładowe dla wybranych państw; dla pozostałych używany jest ostrożny profil domyślny, który wymaga potwierdzenia.
-- W Polsce e-TOLL zależy od klasy drogi, DMC i klasy Euro, dlatego w MVP użytkownik może nadpisać oszacowanie opłaty. Aktualne stawki: [e-TOLL](https://etoll.gov.pl/system-e-toll/stawki-i-platnosci/).
+- W Polsce e-TOLL zależy od klasy drogi, DMC i klasy Euro, dlatego w MVP użytkownik może nadpisać oszacowanie opłaty. Źródło taryfy PL: [e-TOLL](https://etoll.gov.pl/system-e-toll/stawki-i-platnosci/).
 - Zasady czasu jazdy pochodzą z [rozporządzenia (WE) 561/2006](https://eur-lex.europa.eu/legal-content/EN/ALL/?uri=CELEX%3A02006R0561-20241231). Od 1 lipca 2026 r. pojazdy powyżej 2,5 t do 3,5 t w przewozie międzynarodowym/kabotażu także są objęte jego zakresem.
 - Dla pojazdów powyżej 3,5 t przyjęto w profilu PL limit 80 km/h na A/S, zgodnie z [GDDKiA](https://www.gov.pl/web/gddkia/limity-predkosci-na-autostradach-i-drogach-ekspresowych2). Każdy kraj i konkretna droga mogą wymagać osobnej weryfikacji.
 - Emisje są raportowane jako estymacja CO2e z paliwa. Docelową metodologią do dalszego rozwoju jest [ISO 14083:2023](https://www.iso.org/standard/78864.html).
@@ -47,11 +48,11 @@ python -m streamlit run app.py
 
 ### Opłaty per kraj
 
-Po włączeniu sekcji **Opłaty drogowe per kraj** wspólna stawka PLN/km przestaje być używana dla pojazdów powyżej 3,5 t. Aplikacja sumuje dla każdego pojazdu:
+Migawka w data/toll_rates.json zawiera opublikowane taryfy PL, DE i AT, źródła i daty. Dobór stawki uwzględnia odpowiednio DMC lub masę techniczną F.1, osie, Euro, CO₂ i klasę drogi. Dystans opłat obejmuje osobno płatne kilometry z ładunkiem i na pusto. Użytkownik potwierdza ich zakres.
 
-`km w kraju × stawka w walucie lokalnej × kurs PLN`
+Kwota na pojazd obejmuje taryfę standardową i dopłaty. Pełna kwota z kalkulatora zastępuje oba składniki. Dla krajów, klas lub dat bez wbudowanej taryfy należy wpisać pełną kwotę i źródło. Użytkownik uwzględnia także winiety, koncesje oraz przejazdy specjalne dla busów. Kurs 4,25 PLN/EUR jest edytowalnym przykładem.
 
-Wybiera kolumnę 3,5–<12 t albo ≥12 t na podstawie DMC pojazdu. Klasa Euro, klasa CO₂ i liczba osi są prezentowane jako kontekst do odczytania właściwej stawki z oficjalnego kalkulatora — użytkownik wprowadza już odczytaną stawkę. To celowe: jedna trwała stawka zaszyta w kodzie byłaby nieprawdziwa po zmianie taryfy, sieci dróg lub klasyfikacji pojazdu.
+Podstawowe taryfy Austrii są netto. Dane wyceny należy utrzymywać na spójnej podstawie netto. Aplikacja nie rozlicza podatków ani zaokrągleń poszczególnych odcinków operatorów. [Przegląd parametrów i źródeł](docs/PARAMETER_AUDIT.md) opisuje zakres taryf i ograniczenia.
 
 ## Ograniczenia modelu
 
@@ -77,4 +78,5 @@ PLAN.md     zaktualizowany plan projektu
 ```powershell
 pytest -q
 ```
+
 

@@ -1,9 +1,45 @@
 from __future__ import annotations
 
 from itertools import combinations_with_replacement
+import math
 
 from src.cargo_calculator import Cargo, vehicle_accepts_single_unit
 from src.time_cost import estimate_configuration_metrics
+
+
+def validate_fleet(vehicles: list[dict]) -> None:
+    """Reject inconsistent edited capacities before enumeration or tariff lookup."""
+    identifiers = [vehicle["id"] for vehicle in vehicles]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError("Identyfikatory pojazdów muszą być unikalne.")
+    positive = ["dmc_t", "payload_kg", "ldm_capacity", "volume_m3", "interior_length_m",
+                "interior_width_m", "interior_height_m", "default_speed_kph", "technical_mass_t"]
+    nonnegative = ["fuel_l_per_100km", "maintenance_pln_per_km", "driver_cost_pln_per_hour",
+                   "dispatch_fee_pln", "co2e_kg_per_litre", "pallet_capacity"]
+    for vehicle in vehicles:
+        for field in positive + nonnegative:
+            value = vehicle.get(field, vehicle["dmc_t"] if field == "technical_mass_t" else None)
+            if value is None or not math.isfinite(float(value)) or float(value) < 0 or (field in positive and float(value) == 0):
+                raise ValueError(f"{vehicle['name']} — nieprawidłowy parametr {field}.")
+        if vehicle["payload_kg"] >= vehicle["dmc_t"] * 1000:
+            raise ValueError(f"{vehicle['name']} — ładowność musi być mniejsza niż DMC.")
+        if vehicle.get("technical_mass_t", vehicle["dmc_t"]) < vehicle["dmc_t"]:
+            raise ValueError(f"{vehicle['name']} — masa techniczna nie może być mniejsza niż DMC.")
+        volume = vehicle["interior_length_m"] * vehicle["interior_width_m"] * vehicle["interior_height_m"]
+        if vehicle["volume_m3"] > volume + 0.1:
+            raise ValueError(f"{vehicle['name']} — objętość przekracza wymiary zabudowy.")
+        if vehicle["ldm_capacity"] > vehicle["interior_length_m"] * vehicle["interior_width_m"] / 2.4 + 0.01:
+            raise ValueError(f"{vehicle['name']} — LDM przekracza powierzchnię podłogi.")
+        if vehicle["pallet_capacity"] * 0.96 > vehicle["interior_length_m"] * vehicle["interior_width_m"] + 0.01:
+            raise ValueError(f"{vehicle['name']} — palety przekraczają powierzchnię podłogi.")
+        if int(vehicle["pallet_capacity"]) != vehicle["pallet_capacity"]:
+            raise ValueError("Liczba palet musi być całkowita.")
+        for field, low, high in [("axles", 2, 8), ("co2_class", 1, 5)]:
+            value = vehicle.get(field, low)
+            if not math.isfinite(float(value)) or int(value) != value or not low <= value <= high:
+                raise ValueError(f"{vehicle['name']} — nieprawidłowy parametr {field}.")
+        if vehicle.get("euro_class", "EURO 6") not in [f"EURO {number}" for number in range(7)]:
+            raise ValueError("Klasa Euro musi mieć format EURO 0–6.")
 
 
 def _sum_capacity(vehicles: list[dict], counts: tuple[int, ...], key: str) -> float:
@@ -72,3 +108,4 @@ def enumerate_feasible_configurations(
                 }
             )
     return feasible
+

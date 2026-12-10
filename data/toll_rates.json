@@ -1,0 +1,107 @@
+{
+  "checked_on": "2026-12-10",
+  "valid_until": "2026-12-31",
+  "PL": {
+    "valid_from": "2026-02-01",
+    "currency": "PLN",
+    "source": "https://www.gov.pl/web/kas/zmiany-w-systemie-e-toll-od-1-lutego-2026-r",
+    "rates": {
+      "A/S": [
+        [
+          0.8,
+          0.7,
+          0.58,
+          0.41
+        ],
+        [
+          1.07,
+          0.93,
+          0.75,
+          0.56
+        ]
+      ],
+      "G/GP": [
+        [
+          0.66,
+          0.58,
+          0.47,
+          0.34
+        ],
+        [
+          0.83,
+          0.75,
+          0.6,
+          0.42
+        ]
+      ]
+    }
+  },
+  "DE": {
+    "valid_from": "2024-07-01",
+    "currency": "EUR",
+    "source": "https://www.toll-collect.de/en/toll_collect/bezahlen/maut_tarife/p1745_mauttarife_07_2024.html",
+    "euro6_co2": {
+      "1": [
+        0.151,
+        0.177,
+        0.238,
+        0.303,
+        0.324,
+        0.348
+      ],
+      "2": [
+        0.147,
+        0.173,
+        0.234,
+        0.297,
+        0.318,
+        0.34
+      ],
+      "3": [
+        0.144,
+        0.169,
+        0.228,
+        0.29,
+        0.31,
+        0.332
+      ],
+      "4": [
+        0.114,
+        0.137,
+        0.188,
+        0.242,
+        0.258,
+        0.269
+      ]
+    }
+  },
+  "AT": {
+    "valid_from": "2026-01-01",
+    "currency": "EUR",
+    "source": "https://go-maut.at/go-maut-bezahlen/tarife-go-maut/",
+    "euro6_co2": {
+      "1": [
+        0.2774,
+        0.3856,
+        0.5724
+      ],
+      "2": [
+        0.274,
+        0.381,
+        0.5657
+      ],
+      "3": [
+        0.2724,
+        0.3788,
+        0.5625
+      ],
+      "4": [
+        0.2486,
+        0.344,
+        0.5091
+      ]
+    },
+    "note": "Stawki netto. Odcinki specjalne i podwyższenie A12 należy ująć w kwocie z kalkulatora."
+  }
+}
+

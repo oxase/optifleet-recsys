@@ -156,18 +156,34 @@ def configuration_delay_risk(
     A configuration leaves together, so the representative vehicle is the one
     with the highest DMC. It receives the maximum modelled daily-rest time.
     """
-    representative = max(configuration["vehicles"], key=lambda vehicle: vehicle["dmc_t"])
-    return predict_delay_risk(
-        model,
-        {
-            "distance_km": distance_km,
-            "vehicle_dmc_t": representative["dmc_t"],
-            "country_count": country_count,
-            "international": int(international),
-            "daily_rest_hours": configuration["daily_rest_hours"],
-            "operation_hours": operation_hours,
-            "empty_distance_km": empty_distance_km,
-            "temperature_controlled": int(temperature_controlled),
-            "month": month,
-        },
+    features = configuration_features(
+        configuration, distance_km, country_count, international, operation_hours,
+        empty_distance_km, temperature_controlled, month,
     )
+    return predict_delay_risk(model, features)
+
+
+def configuration_features(
+    configuration: dict, distance_km: float, country_count: int, international: bool,
+    operation_hours: float, empty_distance_km: float, temperature_controlled: bool, month: int,
+) -> dict[str, float | int]:
+    representative = max(configuration["vehicles"], key=lambda vehicle: vehicle["dmc_t"])
+    return {
+        "distance_km": distance_km,
+        "vehicle_dmc_t": representative["dmc_t"],
+        "country_count": country_count,
+        "international": int(international),
+        "daily_rest_hours": configuration["daily_rest_hours"],
+        "operation_hours": operation_hours,
+        "empty_distance_km": empty_distance_km,
+        "temperature_controlled": int(temperature_controlled),
+        "month": month,
+    }
+
+def configurations_delay_risk(model: TrainedDelayModel, configurations: list[dict], **features) -> list[float]:
+    """Predict all configurations together, avoiding one forest call per row."""
+    if not configurations:
+        return []
+    rows = pd.DataFrame([configuration_features(configuration, **features) for configuration in configurations])
+    return (model.classifier.predict_proba(rows[FEATURE_COLUMNS])[:, 1] * 100).tolist()
+
