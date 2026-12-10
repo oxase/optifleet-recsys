@@ -27,6 +27,13 @@ pip install -r requirements.txt
 python -m streamlit run app.py
 ```
 
+## Interfejs
+
+- **Planowanie przewozu** zawiera dane ładunku i ograniczenia dostawy. Priorytety, katalog pojazdów i opłaty per kraj są rozwijane na żądanie.
+- **Rekomendacje** pokazują karty z kosztem, czasem, emisją, ryzykiem ML i wynikiem TOPSIS, pełny ranking oraz wykres z wyborem jednej miary. Mapa trasy OSRM znajduje się w rozwijanej sekcji.
+- **Model AI i założenia** zawiera metryki modelu, ważność cech, parametry floty i ograniczenia kalkulacji.
+- Trasa i ekonomia są dostępne w panelu bocznym. Wyniki przeliczają się automatycznie po zmianie parametrów, także po przejściu między zakładkami.
+
 ## Dane i źródła
 
 - `data/fleet_catalog.json` zawiera jawne, przykładowe parametry konkretnych typów zabudów. DMC nie jest ładownością — algorytm używa pola `payload_kg`.
