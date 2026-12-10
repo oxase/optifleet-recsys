@@ -1,0 +1,440 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from datetime import date, datetime, time
+
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import requests
+import streamlit as st
+
+from src.cargo_calculator import Cargo
+from src.delay_model import configuration_delay_risk, risk_level, train_delay_model
+from src.fleet_optimizer import enumerate_feasible_configurations
+from src.recommender_engine import additional_services, apply_topsis, select_recommendations
+from src.routing_service import osrm_route
+
+
+ROOT = Path(__file__).parent
+CURRENCY_BY_COUNTRY = {
+    "AL": "ALL", "AM": "AMD", "AZ": "AZN", "BA": "BAM", "BG": "BGN", "BY": "BYN", "CH": "CHF", "CZ": "CZK",
+    "DK": "DKK", "GB": "GBP", "GE": "GEL", "HU": "HUF", "IS": "ISK", "MD": "MDL", "NO": "NOK", "PL": "PLN",
+    "RO": "RON", "RS": "RSD", "RU": "RUB", "SE": "SEK", "TR": "TRY", "UA": "UAH",
+}
+
+
+def load_json(name: str) -> list[dict]:
+    """Read editable project data on every rerun, avoiding stale Streamlit cache."""
+    with (ROOT / "data" / name).open(encoding="utf-8") as file:
+        return json.load(file)
+
+
+@st.cache_resource
+def load_delay_model():
+    """Train the small reproducible ML model once per Streamlit process."""
+    data = pd.read_csv(ROOT / "data" / "synthetic_deliveries.csv")
+    return train_delay_model(data)
+
+
+def money(value: float) -> str:
+    return f"{value:,.0f} PLN".replace(",", " ")
+
+
+RECOMMENDATION_COPY = {
+    "Smart Match": {
+        "title": "Najlepsze dopasowanie",
+        "description": "Najwyższy łączny wynik TOPSIS, zgodny z Twoimi wagami: koszt, czas, CO2e, wykorzystanie i ryzyko opóźnienia.",
+    },
+    "Economy": {
+        "title": "Najtańsza alternatywa",
+        "description": "Najniższy koszt spośród wariantów innych niż Najlepsze dopasowanie. Pokazuje kompromis cenowy.",
+    },
+    "Time-Critical": {
+        "title": "Najszybsza alternatywa",
+        "description": "Najkrótsze ETA spośród pozostałych wariantów. Przydatne, gdy termin jest ważniejszy niż koszt.",
+    },
+}
+
+def render_recommendation(kind: str, result: dict) -> None:
+    copy = RECOMMENDATION_COPY[kind]
+    with st.container(border=True):
+        st.subheader(copy["title"], help=copy["description"])
+        st.caption(copy["description"])
+        st.markdown(f"**Wariant:** {result['label']}")
+        primary = st.columns(3)
+        primary[0].metric("Koszt", money(result["total_cost_pln"]), help="Łącznie: paliwo, eksploatacja, kierowcy, podstawienie i opłaty drogowe.")
+        primary[1].metric("ETA", f"{result['eta_hours']:.1f} h", help="Szacowany czas do dostawy, razem z przerwami i odpoczynkami w uproszczonym modelu.")
+        primary[2].metric("CO₂e", f"{result['co2e_kg']:.0f} kg", help="Szacowana emisja z zużycia paliwa na odcinku ładownym i pustym.")
+        secondary = st.columns(2)
+        secondary[0].metric("Ryzyko opóźnienia", f"{result['delay_risk_pct']:.0f}% ({risk_level(result['delay_risk_pct'])})", help="Predykcja modelu Random Forest wytrenowanego na danych syntetycznych. To ryzyko operacyjne, nie gwarancja dotrzymania deadline.")
+        secondary[1].metric("Wynik dopasowania", f"{result['topsis_score']:.0f}/100", help="TOPSIS: wynik od 0 do 100. Im wyższy, tym lepiej wariant pasuje do wag ustawionych w sekcji Priorytety użytkownika.")
+
+
+def route_map(route: dict) -> go.Figure:
+    coordinates = route["coordinates"]
+    longitude = [point[0] for point in coordinates]
+    latitude = [point[1] for point in coordinates]
+    figure = go.Figure()
+    figure.add_trace(go.Scattergeo(lon=longitude, lat=latitude, mode="lines", line={"width": 3, "color": "#0b6e99"}, hoverinfo="skip", name="Trasa OSRM"))
+    figure.add_trace(go.Scattergeo(lon=[longitude[0], longitude[-1]], lat=[latitude[0], latitude[-1]], mode="markers", marker={"size": 9, "color": ["#16a34a", "#dc2626"]}, text=["Start", "Cel"], hovertemplate="%{text}<extra></extra>", name="Punkty trasy"))
+    figure.update_geos(scope="europe", showland=True, landcolor="#edf2f7", countrycolor="#94a3b8", showcountries=True)
+    figure.update_layout(height=380, margin={"l": 0, "r": 0, "t": 25, "b": 0}, title="Orientacyjny przebieg trasy")
+    return figure
+
+
+st.set_page_config(page_title="OptiFleet RecSys", page_icon="🚚", layout="wide")
+st.title("🚚 OptiFleet RecSys")
+st.caption("Edukacyjny system rekomendacyjny transportu drogowego — Polska i Europa")
+vehicles = load_json("fleet_catalog.json")
+specific_country_profiles = load_json("country_profiles.json")
+european_countries = load_json("european_countries.json")
+country_by_code = {
+    country["code"]: {
+        **country,
+        "heavy_speed_cap_kph": 999,
+        "light_speed_cap_kph": 999,
+        "toll_note": "Brak zweryfikowanej taryfy w repozytorium — wpisz stawkę z oficjalnego kalkulatora dla daty i klasy pojazdu.",
+        "restriction_note": "Brak zweryfikowanego lokalnego limitu prędkości w repozytorium — używany jest konserwatywny parametr pojazdu; sprawdź zakazy, strefy i HGV.",
+        "toll_model": "Taryfa wymaga weryfikacji w krajowym systemie poboru opłat",
+        "toll_url": "https://transport.ec.europa.eu/transport-modes/road/road-charging_en",
+    }
+    for country in european_countries
+}
+country_by_code.update({country["code"]: country for country in specific_country_profiles})
+if "countries_on_route" not in st.session_state:
+    st.session_state.countries_on_route = ["PL"]
+if "international_transport" not in st.session_state:
+    st.session_state.international_transport = False
+if "route_data" not in st.session_state:
+    st.session_state.route_data = None
+
+
+def sync_international_transport() -> None:
+    """Country choice is also the default legal scope of a cross-border order."""
+    st.session_state.international_transport = len(st.session_state.countries_on_route) > 1
+
+
+def country_help() -> str:
+    return """Co dodaje ta zakładka do kalkulacji?
+
+• wybiera profile krajowe: Polska ma zweryfikowany limit prędkości, a pozostałe profile nie nadpisują konserwatywnej prędkości eksploatacyjnej pojazdu bez danych trasowych;
+• włącza zakres przewozu międzynarodowego dla pojazdów 2,5–3,5 t;
+• pokazuje ostrzeżenia o opłatach, zakazach i strefach HGV;
+• po trasie OSRM proponuje kraje tranzytowe;
+• tworzy tabelę do wpisania kilometrów oraz stawek opłat osobno dla każdego kraju.
+
+Wynik automatyczny jest propozycją — potwierdź kraje i dane taryfowe przed ofertą."""
+
+with st.sidebar:
+    st.header("Trasa")
+    route_mode = st.radio("Źródło dystansu", ["Ręcznie", "OSRM + mapa"], horizontal=True, help="Ręczny dystans z planu przewozu albo trasa z OSRM. OSRM ma profil samochodowy, nie HGV.")
+    route_data = None
+    if route_mode == "Ręcznie":
+        distance_km = st.number_input("Dystans drogowy [km]", min_value=1.0, value=850.0, step=10.0, help="Dystans od załadunku do rozładunku, bez pustego powrotu.")
+        route_source = "Dystans podany przez użytkownika"
+    else:
+        origin = st.text_input("Punkt startu", "Warszawa, Polska", help="Miasto i państwo załadunku, np. „Warszawa, Polska”.")
+        destination = st.text_input("Punkt docelowy", "Berlin, Niemcy", help="Miasto i państwo rozładunku, np. „Berlin, Niemcy”.")
+        if st.button("Pobierz trasę, mapę i kraje", help="Pobiera geometrię trasy oraz próbkuje kraje na jej przebiegu."):
+            try:
+                with st.spinner("Wyznaczanie trasy i wykrywanie krajów..."):
+                    route_data = osrm_route(origin, destination)
+                    st.session_state.route_data = route_data
+                    known_codes = [code for code in route_data["country_codes"] if code in country_by_code]
+                    if known_codes:
+                        st.session_state.countries_on_route = known_codes
+                        st.session_state.international_transport = len(known_codes) > 1
+            except (requests.RequestException, ValueError) as error:
+                st.error(f"Nie udało się pobrać trasy: {error}")
+        route_data = st.session_state.route_data
+        route_distance = route_data["distance_km"] if route_data else 850.0
+        distance_km = st.number_input("Dystans OSRM [km]", min_value=1.0, value=float(route_distance), step=10.0, help="Możesz poprawić dystans, gdy masz zweryfikowaną trasę HGV.")
+        route_source = route_data["source"] if route_data else "Nie pobrano — użyto wartości domyślnej"
+
+    selected_codes = st.multiselect("Kraje na trasie", options=list(country_by_code), key="countries_on_route", format_func=lambda code: f"{code} — {country_by_code[code]['name']}", on_change=sync_international_transport, help=country_help())
+    if not selected_codes:
+        st.warning("Wybierz co najmniej jeden kraj; tymczasowo użyto profilu Polski.")
+        selected_codes = ["PL"]
+    if route_data:
+        st.caption(f"Wykryto automatycznie: {', '.join(route_data['country_codes']) or 'brak danych'}")
+    international = st.checkbox("Przewóz międzynarodowy lub kabotaż", key="international_transport", help="Po wykryciu więcej niż jednego kraju opcja włącza się automatycznie. Wpływa m.in. na zakres przepisów dla pojazdów 2,5–3,5 t.")
+
+    st.header("Ekonomia")
+    fuel_price = st.number_input("Cena paliwa [PLN/l]", min_value=1.0, value=6.30, step=0.10, help="Cena paliwa użyta do kosztu. Stosuj konsekwentnie cenę netto albo brutto.")
+    driver_multiplier = st.number_input("Mnożnik stawek kierowców", min_value=0.1, value=1.0, step=0.05, help="1,00 używa stawek z katalogu. Busy i TIR-y mają osobne stawki bazowe; zmień mnożnik np. dla pracy nocnej.")
+    toll_rate = st.number_input("Domyślna stawka opłat >3,5 t [PLN/km]", min_value=0.0, value=0.35, step=0.01, help="Wartość startowa dla tabeli krajów. Po wpisaniu taryf per kraj kalkulacja używa tabeli, a nie tej jednej stawki.")
+    empty_distance = st.number_input("Puste km / pozycjonowanie [km]", min_value=0.0, value=0.0, step=10.0, help="Dojazd po pojazd lub powrót. Wpływa na koszt, emisję i czas pracy, ale nie na ETA dostawy.")
+    operation_hours = st.number_input("Łączny załadunek i rozładunek [h]", min_value=0.0, value=1.5, step=0.25, help="Suma czasu operacji dla jednego pojazdu, np. 0,75 h + 0,75 h.")
+    ten_hour_day = st.checkbox("Dopuść jednorazowy dzień jazdy 10 h", value=False, help="Uproszczenie. Przedłużenie do 10 h jest dozwolone maksymalnie dwa razy w tygodniu.")
+
+left, right = st.columns(2)
+with left:
+    st.header("Ładunek")
+    weight = st.number_input("Łączna masa [kg]", min_value=1.0, value=2600.0, step=50.0, help="Masa całego ładunku razem z paletami i opakowaniem.")
+    pallets = st.number_input("Palety EPAL 120 × 80 cm", min_value=0, value=18, step=1, help="Liczba palet EPAL. Jedna paleta to 0,4 LDM w modelu.")
+    units = st.number_input("Dodatkowe jednostki niestandardowe", min_value=0, value=0, step=1, help="Skrzynie, maszyny lub inne jednostki poza paletami.")
+    dims = st.columns(3)
+    unit_length = dims[0].number_input("Długość [m]", min_value=0.01, value=1.2, step=0.05, help="Długość jednej jednostki niestandardowej.")
+    unit_width = dims[1].number_input("Szerokość [m]", min_value=0.01, value=0.8, step=0.05, help="Szerokość jednej jednostki niestandardowej.")
+    unit_height = dims[2].number_input("Wysokość [m]", min_value=0.01, value=1.2, step=0.05, help="Wysokość jednej jednostki; musi zmieścić się w pojeździe.")
+    stackable = st.checkbox("Jednostki niestandardowe są piętrowalne", value=False, help="Zaznacz tylko, gdy producent dopuszcza bezpieczne piętrowanie.")
+    cargo_value = st.number_input("Wartość ładunku [PLN]", min_value=0.0, value=120000.0, step=10000.0, help="Służy do rekomendacji Cargo; nie jest automatycznie doliczana do kosztu.")
+    temperature = st.checkbox("Kontrola temperatury", value=False, help="Zaznacz dla ładunku wymagającego kontrolowanej temperatury. Ranking pokaże wyłącznie pozycje oznaczone w katalogu jako „Chłodnia” — obecnie: solówkę chłodnię 18 t oraz ciągnik z naczepą chłodnią. Uzupełnij także wymiary, masę i palety; chłodnia musi pomieścić cały ładunek.")
+
+with right:
+    st.header("Ograniczenia odbiorcy")
+    has_ramp = st.checkbox("Odbiorca ma rampę rozładunkową", value=False, help="Bez rampy system odrzuci pojazdy bez windy załadowczej.")
+    use_max_dmc = st.checkbox("Ograniczenie DMC przy odbiorcy", value=False, help="Włącz dla zakazu tonażowego drogi dojazdowej lub reguły zakładu.")
+    max_dmc = st.number_input("Maksymalna DMC [t]", min_value=1.0, value=12.0, step=0.5, disabled=not use_max_dmc, help="Maksymalna dopuszczalna masa całkowita pojazdu przy odbiorcy.")
+    max_vehicles = st.slider("Maksymalna liczba pojazdów w wariancie", 1, 4, 3, help="Ogranicza liczbę pojazdów w jednej konfiguracji.")
+    use_budget = st.checkbox("Ustal maksymalny budżet", value=False, help="Włącz, jeśli rekomendacja ma zawierać wyłącznie warianty, których całkowity koszt nie przekracza wskazanej kwoty.")
+    max_budget = st.number_input("Maksymalna cena [PLN]", min_value=0.0, value=5000.0, step=100.0, disabled=not use_budget, help="Łączny koszt akceptowany przez klienta. Aplikacja porówna go z paliwem, eksploatacją, kierowcą, podstawieniem i opłatami.")
+    use_deadline = st.checkbox("Ustal deadline dostawy", value=False, help="Włącz, jeśli klient określił maksymalny czas od wyjazdu albo konkretną datę i godzinę, o której ładunek musi być u odbiorcy.")
+    deadline_mode = st.radio("Sposób określenia deadline", ["Limit czasu od wyjazdu", "Data i godzina przyjazdu"], horizontal=True, disabled=not use_deadline, help="Limit czasu jest wygodny dla symulacji. Data i godzina przyjazdu jest właściwa dla okna dostawy, np. odbiorca przyjmuje towar do 14:00 w piątek.")
+    max_delivery_time = st.number_input("Maksymalny czas dostawy [h]", min_value=0.25, value=12.0, step=0.25, disabled=not use_deadline or deadline_mode != "Limit czasu od wyjazdu", help="Czas od rozpoczęcia operacji do dostawy. Model uwzględnia jazdę, przerwy, odpoczynek dzienny oraz załadunek i rozładunek.")
+    if use_deadline and deadline_mode == "Data i godzina przyjazdu":
+        date_columns = st.columns(2)
+        departure_date = date_columns[0].date_input("Data wyjazdu", value=date.today(), help="Planowana lokalna data rozpoczęcia operacji transportowej.")
+        departure_time = date_columns[0].time_input("Godzina wyjazdu", value=time(8, 0), help="Godzina rozpoczęcia załadunku/operacji. W tej wersji strefa czasowa jest lokalna i nie obsługuje zmian czasu między państwami.")
+        deadline_date = date_columns[1].date_input("Najpóźniejsza data dostawy", value=date.today(), help="Data, do której odbiorca musi otrzymać ładunek.")
+        deadline_time = date_columns[1].time_input("Najpóźniejsza godzina dostawy", value=time(20, 0), help="Koniec okna dostawy, np. 14:00 oznacza, że ETA musi być nie większe niż 14:00.")
+    st.header("Priorytety użytkownika")
+    cost_weight = st.slider("Koszt", 0, 100, 45, help="Wyższa wartość preferuje niższy koszt całkowity.")
+    time_weight = st.slider("Czas", 0, 100, 35, help="Wyższa wartość preferuje krótsze ETA.")
+    co2_weight = st.slider("CO2e", 0, 100, 10, help="Wyższa wartość preferuje niższą estymowaną emisję.")
+    utilization_weight = st.slider("Wykorzystanie przestrzeni", 0, 100, 10, help="Wyższa wartość preferuje lepsze użycie masy, LDM lub objętości.")
+    delay_risk_weight = st.slider("Ryzyko opóźnienia (ML)", 0, 100, 20, help="Wyższa wartość silniej premiuje warianty o niższym ryzyku opóźnienia przewidzianym przez model Random Forest. Model jest demonstracyjny i wytrenowany na danych syntetycznych.")
+
+with st.expander("Edytuj katalog pojazdów", expanded=False):
+    st.write("Zmiana dowolnej wartości w tej tabeli działa natychmiast w kolejnej kalkulacji. Parametry są przechowywane tylko w bieżącej sesji przeglądarki — plik `fleet_catalog.json` pozostaje niezmieniony.")
+    st.caption("Przykład: dla własnej floty wpisz rzeczywiste spalanie z telematyki, koszt kierowcy z kalkulacji firmy oraz wewnętrzne wymiary zabudowy. Ładowność oznacza masę towaru, a DMC masę dopuszczalną pojazdu — nie są tym samym.")
+    fleet_frame = pd.DataFrame(vehicles)
+    if "temperature_controlled" not in fleet_frame:
+        fleet_frame["temperature_controlled"] = False
+    fleet_frame["temperature_controlled"] = fleet_frame["temperature_controlled"].astype("boolean").fillna(False).astype(bool)
+    vehicle_columns = [
+        "id", "name", "dmc_t", "payload_kg", "pallet_capacity", "ldm_capacity", "interior_length_m", "interior_width_m", "interior_height_m",
+        "volume_m3", "fuel_l_per_100km", "maintenance_pln_per_km", "driver_cost_pln_per_hour", "dispatch_fee_pln", "default_speed_kph", "tail_lift", "temperature_controlled", "co2e_kg_per_litre",
+    ]
+    column_names = {
+        "id": "ID", "name": "Pojazd", "dmc_t": "DMC [t]", "payload_kg": "Ładowność [kg]", "pallet_capacity": "Palety EPAL", "ldm_capacity": "LDM",
+        "interior_length_m": "Dł. wew. [m]", "interior_width_m": "Szer. wew. [m]", "interior_height_m": "Wys. wew. [m]", "volume_m3": "Objętość [m³]",
+        "fuel_l_per_100km": "Spalanie [l/100 km]", "maintenance_pln_per_km": "Eksploatacja [PLN/km]", "driver_cost_pln_per_hour": "Kierowca [PLN/h]",
+        "dispatch_fee_pln": "Podstawienie [PLN]", "default_speed_kph": "Prędkość modelowa [km/h]", "tail_lift": "Winda", "temperature_controlled": "Chłodnia", "co2e_kg_per_litre": "CO2e [kg/l]",
+    }
+    fleet_editor = st.data_editor(
+        fleet_frame[vehicle_columns].rename(columns=column_names), key=f"fleet_editor_v{len(fleet_frame)}", width="stretch", hide_index=True, disabled=["ID"],
+        column_config={
+            "Pojazd": st.column_config.TextColumn(help="Nazwa wyświetlana w rekomendacji, np. „Solówka 12 t z windą”."),
+            "DMC [t]": st.column_config.NumberColumn(min_value=0.1, help="Dopuszczalna masa całkowita pojazdu; decyduje o ograniczeniach wjazdu i klasie opłaty."),
+            "Ładowność [kg]": st.column_config.NumberColumn(min_value=1.0, help="Maksymalna masa towaru, którą pojazd może zabrać. Nie wpisuj tu DMC."),
+            "Palety EPAL": st.column_config.NumberColumn(min_value=0, help="Maksymalna liczba standardowych palet 120 × 80 cm."),
+            "LDM": st.column_config.NumberColumn(min_value=0.1, format="%.2f", help="Długość przestrzeni ładunkowej w metrach ładownych; kontroluje powierzchnię podłogi."),
+            "Spalanie [l/100 km]": st.column_config.NumberColumn(min_value=0.0, format="%.1f", help="Średnie zużycie paliwa z telematyki lub kalkulacji firmowej; obejmij typową masę i trasę."),
+            "Eksploatacja [PLN/km]": st.column_config.NumberColumn(min_value=0.0, format="%.2f", help="Koszt serwisu, opon i eksploatacji na kilometr, bez paliwa."),
+            "Kierowca [PLN/h]": st.column_config.NumberColumn(min_value=0.0, format="%.2f", help="Całkowity koszt godziny pracy kierowcy dla firmy, nie sama pensja netto."),
+            "Podstawienie [PLN]": st.column_config.NumberColumn(min_value=0.0, help="Jednorazowy koszt uruchomienia pojazdu: planowanie, podjazd i obsługa."),
+            "Prędkość modelowa [km/h]": st.column_config.NumberColumn(min_value=10.0, help="Realna średnia eksploatacyjna, nie limit na znaku. Dla ciężarówki na trasie krajowej zwykle będzie niższa niż 80 km/h."),
+            "Winda": st.column_config.CheckboxColumn(help="Zaznacz, jeśli pojazd ma działającą windę i może obsłużyć odbiorcę bez rampy."),
+            "Chłodnia": st.column_config.CheckboxColumn(help="Zaznacz wyłącznie, jeśli pojazd utrzymuje wymaganą temperaturę i jest dostępny dla tego zlecenia."),
+        },
+    )
+    inverse_names = {display: field for field, display in column_names.items()}
+    vehicles = fleet_editor.rename(columns=inverse_names).to_dict("records")
+
+country_toll_segments = None
+with st.expander("Opłaty drogowe per kraj", expanded=False):
+    st.caption("Wynik jest wiarygodny tylko wtedy, gdy stawki zostały sprawdzone dla daty przejazdu, typu drogi, DMC, liczby osi, klasy Euro i klasy CO₂.")
+    use_country_tolls = st.checkbox(
+        "Kalkuluj opłaty osobno dla państw trasy",
+        help="Po włączeniu zastępuje jedną domyślną stawkę tabelą krajów. Uzupełnij kilometry, stawkę lokalną i kurs dla konkretnej daty, pojazdu, liczby osi, klasy Euro i CO₂.",
+    )
+    if use_country_tolls:
+        toll_vehicle_cols = st.columns(3)
+        toll_euro_class = toll_vehicle_cols[0].selectbox("Klasa Euro do sprawdzenia taryfy", ["EURO 6", "EURO 5", "EURO 0–4"], help="Wybierz klasę emisji pojazdu używaną w oficjalnym kalkulatorze. Sam wynik taryfy należy następnie wpisać w tabeli.")
+        toll_co2_class = toll_vehicle_cols[1].selectbox("Klasa CO₂ do sprawdzenia taryfy", ["Klasa 1", "Klasa 2", "Klasa 3", "Klasa 4", "Klasa 5 / ZEV"], help="W wielu europejskich systemach dla ciężkich pojazdów stawka zależy od klasy CO₂. Sprawdź ją w dokumentach pojazdu lub systemie poboru opłat.")
+        toll_axles = toll_vehicle_cols[2].number_input("Liczba osi do taryfy", min_value=2, max_value=8, value=5, step=1, help="Liczba osi zestawu wpływa na taryfę w wielu państwach. Dla zestawu ciągnik+naczepa typowo jest to 5, ale użyj danych konkretnego pojazdu.")
+        st.caption(f"Kontekst wyceny: **{toll_euro_class} · {toll_co2_class} · {toll_axles} osi**. Został pokazany, aby poprawnie odczytać stawkę; sama tabela wykorzystuje wpisane przez Ciebie stawki.")
+        route_country_km = route_data.get("country_distance_km", {}) if route_data else {}
+        default_km = distance_km / len(selected_codes)
+        rows = []
+        for code in selected_codes:
+            currency = CURRENCY_BY_COUNTRY.get(code, "EUR")
+            fx = 1.0 if currency == "PLN" else 4.25 if currency == "EUR" else 1.0
+            rows.append({
+                "Kod": code,
+                "Kraj": country_by_code[code]["name"],
+                "km": round(route_country_km.get(code, default_km), 1),
+                "waluta": currency,
+                "pln_per_currency": fx,
+                "rate_35_to_12_local_per_km": round(toll_rate / fx, 4),
+                "rate_over_12_local_per_km": round(toll_rate / fx, 4),
+                "zweryfikowano": False,
+            })
+        toll_table = st.data_editor(
+            pd.DataFrame(rows),
+            key=f"country_tolls_{'_'.join(selected_codes)}",
+            width="stretch",
+            hide_index=True,
+            disabled=["Kod", "Kraj", "waluta"],
+            column_config={
+                "km": st.column_config.NumberColumn("Km w kraju", min_value=0.0, help="Dystans przejechany w danym państwie. Dane OSRM są przybliżeniem; popraw je według routingu HGV."),
+                "pln_per_currency": st.column_config.NumberColumn("PLN za 1 walutę", min_value=0.0001, format="%.4f", help="Kurs z daty wyceny, np. 1 EUR = 4,25 PLN."),
+                "rate_35_to_12_local_per_km": st.column_config.NumberColumn("Stawka 3,5–<12 t / km", min_value=0.0, format="%.4f", help="Zweryfikowana stawka lokalnej waluty dla klasy pojazdu 3,5–<12 t."),
+                "rate_over_12_local_per_km": st.column_config.NumberColumn("Stawka ≥12 t / km", min_value=0.0, format="%.4f", help="Zweryfikowana stawka lokalnej waluty dla klasy ≥12 t."),
+                "zweryfikowano": st.column_config.CheckboxColumn("Stawka zweryfikowana", help="Zaznacz dopiero po sprawdzeniu oficjalnego źródła dla wskazanej daty, pojazdu i odcinków."),
+            },
+        )
+        country_toll_segments = toll_table.rename(columns={"Km w kraju": "km"}).to_dict("records")
+        toll_km_total = float(toll_table["km"].sum())
+        verified_count = int(toll_table["zweryfikowano"].sum())
+        if abs(toll_km_total - distance_km) > 1:
+            st.warning(f"Suma kilometrów w tabeli wynosi {toll_km_total:.1f} km, a dystans trasy {distance_km:.1f} km. Popraw podział zanim użyjesz wyniku.")
+        if verified_count < len(toll_table):
+            st.warning(f"Zweryfikowano {verified_count}/{len(toll_table)} stawek. Kalkulacja działa, ale nie jest gotowa do użycia biznesowego.")
+        toll_sources = pd.DataFrame([{
+            "Kraj": country_by_code[code]["name"],
+            "Model opłat": country_by_code[code]["toll_model"],
+            "Oficjalne / referencyjne źródło": country_by_code[code]["toll_url"],
+        } for code in selected_codes])
+        st.dataframe(toll_sources, width="stretch", hide_index=True, column_config={"Oficjalne / referencyjne źródło": st.column_config.LinkColumn("Oficjalne / referencyjne źródło", display_text="Otwórz źródło")})
+        st.warning("Domyślne wartości w tabeli są tylko punktem startowym. Przed użyciem biznesowym zastąp je danymi z oficjalnego kalkulatora właściwego państwa.")
+
+profiles = [country_by_code[code] for code in selected_codes]
+cargo = Cargo(weight, int(pallets), unit_length, unit_width, unit_height, int(units), stackable, cargo_value, temperature)
+deadline_eta_hours = None
+deadline_label = None
+if use_deadline:
+    if deadline_mode == "Data i godzina przyjazdu":
+        departure_at = datetime.combine(departure_date, departure_time)
+        deadline_at = datetime.combine(deadline_date, deadline_time)
+        deadline_eta_hours = (deadline_at - departure_at).total_seconds() / 3600
+        deadline_label = deadline_at.strftime("%d.%m.%Y %H:%M")
+        if deadline_eta_hours <= 0:
+            st.error("Deadline musi wypadać po planowanym wyjeździe.")
+            st.stop()
+    else:
+        deadline_eta_hours = max_delivery_time
+        deadline_label = f"≤ {max_delivery_time:.2f} h od wyjazdu"
+total_weight = cost_weight + time_weight + co2_weight + utilization_weight + delay_risk_weight
+if total_weight == 0:
+    st.error("Ustaw co najmniej jeden priorytet większy od zera.")
+    st.stop()
+weights = {
+    "cost": cost_weight / total_weight,
+    "time": time_weight / total_weight,
+    "co2": co2_weight / total_weight,
+    "utilization": utilization_weight / total_weight,
+    "delay_risk": delay_risk_weight / total_weight,
+}
+metric_inputs = {"distance_km": distance_km, "country_profiles": profiles, "international_or_cabotage": international, "fuel_price_pln": fuel_price, "driver_rate_multiplier": driver_multiplier, "toll_pln_per_heavy_km": toll_rate, "allow_ten_hour_day": ten_hour_day, "operation_hours": operation_hours, "empty_distance_km": empty_distance, "country_toll_segments": country_toll_segments}
+all_configurations = enumerate_feasible_configurations(vehicles, cargo, max_dmc if use_max_dmc else None, not has_ramp, max_vehicles, metric_inputs)
+configurations = enumerate_feasible_configurations(
+    vehicles, cargo, max_dmc if use_max_dmc else None, not has_ramp, max_vehicles, metric_inputs,
+    max_total_cost_pln=max_budget if use_budget else None,
+    max_eta_hours=deadline_eta_hours,
+)
+delay_model = load_delay_model()
+configurations = [
+    {
+        **configuration,
+        "delay_risk_pct": configuration_delay_risk(
+            delay_model,
+            configuration,
+            distance_km=distance_km,
+            country_count=len(selected_codes),
+            international=international,
+            operation_hours=operation_hours,
+            empty_distance_km=empty_distance,
+            temperature_controlled=temperature,
+            month=date.today().month,
+        ),
+    }
+    for configuration in configurations
+]
+ranked = apply_topsis(configurations, weights)
+recommendations = select_recommendations(ranked)
+
+st.divider()
+if route_mode == "OSRM + mapa" and route_data:
+    st.plotly_chart(route_map(route_data), width="stretch", config={"displayModeBar": False})
+    st.caption("Kraje wykryto przez próbkowanie przebiegu. Przed ofertą potwierdź kraje tranzytowe i ograniczenia HGV.")
+st.subheader("Wynik rekomendacji")
+limits_caption = []
+if use_budget:
+    limits_caption.append(f"Budżet: ≤ {money(max_budget)}")
+if use_deadline:
+    limits_caption.append(f"Deadline: {deadline_label}")
+st.caption(f"Dystans ładowny: {distance_km:.0f} km · Puste km: {empty_distance:.0f} · Źródło: {route_source} · LDM: {cargo.required_ldm:.2f} · Objętość: {cargo.required_volume_m3:.1f} m³" + (" · " + " · ".join(limits_caption) if limits_caption else ""))
+if not ranked:
+    if all_configurations and (use_budget or use_deadline):
+        cheapest = min(all_configurations, key=lambda item: item["total_cost_pln"])
+        fastest = min(all_configurations, key=lambda item: item["eta_hours"])
+        st.error("Nie znaleziono wariantu mieszczącego się jednocześnie w ustalonym budżecie i/lub deadline.")
+        st.info(f"Najtańszy wykonalny wariant: **{cheapest['label']}** — {money(cheapest['total_cost_pln'])}. Najszybszy: **{fastest['label']}** — {fastest['eta_hours']:.1f} h.")
+    else:
+        st.error("Nie znaleziono wariantu spełniającego ograniczenia ładunku i odbiorcy. Zwiększ limit liczby pojazdów albo zmień ograniczenia odbiorcy.")
+else:
+    with st.expander("Jak czytać rekomendacje i wskaźniki?", expanded=True):
+        st.markdown("""
+        - **Najlepsze dopasowanie** — wariant o najwyższym wyniku łącznym, zgodny z wagami ustawionymi w sekcji „Priorytety użytkownika”.
+        - **Najtańsza alternatywa** — inny wariant o najniższym koszcie całkowitym; pozwala porównać oszczędność z kompromisami.
+        - **Najszybsza alternatywa** — inny wariant o najkrótszym ETA; wybierz go, gdy najważniejszy jest termin dostawy.
+        - **Koszt** obejmuje paliwo, eksploatację, pracę kierowcy, podstawienie i opłaty drogowe. **ETA** to szacowany czas do dostawy. **CO₂e** to estymowana emisja. **Ryzyko opóźnienia** pochodzi z modelu ML na danych syntetycznych. **Wynik dopasowania** (TOPSIS) łączy wszystkie kryteria — wyższy jest lepszy.
+        """)
+    recommendation_columns = st.columns(3)
+    for column, (kind, result) in zip(recommendation_columns, recommendations.items()):
+        with column:
+            render_recommendation(kind, result)
+    table = pd.DataFrame([{"Wariant": item["label"], "Koszt [PLN]": round(item["total_cost_pln"], 0), "ETA [h]": round(item["eta_hours"], 1), "CO2e [kg]": round(item["co2e_kg"], 0), "Ryzyko opóźnienia [%]": round(item["delay_risk_pct"], 1), "Poziom ryzyka": risk_level(item["delay_risk_pct"]), "Wykorzystanie": f"{item['utilization']:.0%}", "TOPSIS": round(item["topsis_score"], 1)} for item in ranked])
+    st.subheader("Pełny ranking wariantów")
+    st.caption("Tabela zawiera wszystkie wykonalne konfiguracje. Na węższym ekranie przewiń ją poziomo, aby zobaczyć pozostałe kolumny.")
+    st.dataframe(
+        table,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Wariant": st.column_config.TextColumn(width="large"),
+            "Koszt [PLN]": st.column_config.NumberColumn(format="%.0f"),
+            "ETA [h]": st.column_config.NumberColumn(format="%.1f"),
+            "CO2e [kg]": st.column_config.NumberColumn(format="%.0f"),
+            "Ryzyko opóźnienia [%]": st.column_config.NumberColumn(format="%.1f"),
+            "TOPSIS": st.column_config.NumberColumn(format="%.1f"),
+        },
+    )
+    chart_data = table.melt(id_vars="Wariant", value_vars=["Koszt [PLN]", "ETA [h]", "CO2e [kg]"], var_name="Miara", value_name="Wartość")
+    st.plotly_chart(px.bar(chart_data, x="Wariant", y="Wartość", color="Miara", barmode="group", title="Porównanie wariantów"), width="stretch")
+    selected = recommendations.get("Smart Match")
+    with st.expander("Rozbicie kosztu Smart Match"):
+        costs = pd.DataFrame({"Składnik": ["Paliwo", "Eksploatacja", "Kierowcy", "Podstawienie", "Opłaty drogowe"], "PLN": [selected["fuel_cost_pln"], selected["maintenance_cost_pln"], selected["driver_cost_pln"], selected["dispatch_cost_pln"], selected["toll_cost_pln"]]})
+        st.dataframe(costs, width="stretch", hide_index=True)
+    st.subheader("Usługi dodatkowe i wymagania")
+    services = additional_services(cargo, selected, distance_km)
+    if services:
+        for service in services:
+            st.info(f"**{service['type']}: {service['title']}** — {service['reason']}")
+    else:
+        st.success("Brak dodatkowych rekomendacji dla tego zlecenia.")
+
+with st.expander("Model AI: predykcja ryzyka opóźnienia", expanded=False):
+    st.write("Model **Random Forest** szacuje ryzyko opóźnienia operacyjnego na podstawie dystansu, DMC, liczby państw, transportu międzynarodowego, odpoczynku, czasu operacji, pustych kilometrów, chłodni i miesiąca.")
+    st.warning("Model jest wytrenowany na danych syntetycznych. Jego wynik służy wyłącznie demonstracji projektu AI i nie stanowi prognozy biznesowej bez walidacji na danych historycznych przewoźnika.")
+    metric_columns = st.columns(5)
+    for column, (name, value) in zip(metric_columns, delay_model.metrics.items()):
+        column.metric(name.upper().replace("_", "-"), f"{value:.2f}", help="Wynik na odseparowanym zbiorze testowym danych syntetycznych.")
+    st.caption(f"Trening: {delay_model.training_rows} rekordów syntetycznych · podział 75% trening / 25% test. Szczegóły: `docs/ML_DELAY_MODEL.md`.")
+    importance = delay_model.feature_importance.copy()
+    importance["Ważność"] = importance["Ważność"].map(lambda value: f"{value:.1%}")
+    st.dataframe(importance, width="stretch", hide_index=True)
+
+with st.expander("Parametry floty użyte w kalkulacji"):
+    fleet_table = pd.DataFrame([{"Pojazd": vehicle["name"], "Ładowność [kg]": vehicle["payload_kg"], "Palety": vehicle["pallet_capacity"], "Spalanie [l/100 km]": vehicle["fuel_l_per_100km"], "Kierowca [PLN/h]": vehicle["driver_cost_pln_per_hour"], "Prędkość modelowa [km/h]": vehicle["default_speed_kph"]} for vehicle in vehicles])
+    st.dataframe(fleet_table, width="stretch", hide_index=True)
+with st.expander("Założenia i ostrzeżenia prawne"):
+    st.write("Czas jazdy jest uproszczoną symulacją pojedynczego kierowcy; nie zastępuje analizy tygodniowego grafiku ani dyspozytora.")
+    if ten_hour_day:
+        st.warning("Model zastosował dzień 10 h. W rzeczywistości przedłużenie do 10 h wolno zastosować najwyżej dwa razy w tygodniu.")
+    for profile in profiles:
+        st.write(f"**{profile['name']}**: {profile['toll_note']} {profile['restriction_note']}")

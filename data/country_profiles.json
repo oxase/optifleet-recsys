@@ -1,0 +1,62 @@
+[
+  {
+    "code": "PL",
+    "name": "Polska",
+    "heavy_speed_cap_kph": 80,
+    "light_speed_cap_kph": 100,
+    "toll_model": "e-TOLL — opłata zależna od odcinka i parametrów pojazdu",
+    "toll_url": "https://etoll.gov.pl/system-e-toll/stawki-i-platnosci/",
+    "toll_note": "e-TOLL zależy od klasy drogi, DMC i normy Euro; wpisz stawkę dla konkretnej trasy.",
+    "restriction_note": "Okresowe zakazy ruchu zwykle obejmują pojazdy i zespoły powyżej 12 t DMC; sprawdź datę, godziny i wyjątki."
+  },
+  {
+    "code": "DE",
+    "name": "Niemcy",
+    "heavy_speed_cap_kph": 999,
+    "light_speed_cap_kph": 999,
+    "toll_model": "Lkw-Maut — opłata dystansowa dla właściwych klas pojazdów",
+    "toll_url": "https://www.toll-collect.de/en/toll_collect/unternehmenskunden/maut_tarife/maut_tarife.html",
+    "toll_note": "Lkw-Maut: opłata zależna m.in. od dopuszczalnej masy technicznej, osi i klasy CO2; użyj aktualnego kalkulatora Toll Collect.",
+    "restriction_note": "Sprawdź lokalne zakazy, strefy ekologiczne i warunki wjazdu do miasta."
+  },
+  {
+    "code": "CZ",
+    "name": "Czechy",
+    "heavy_speed_cap_kph": 999,
+    "light_speed_cap_kph": 999,
+    "toll_model": "MYTO CZ — opłata dystansowa",
+    "toll_url": "https://myto.gov.cz/en/charged-vehicles/vehicles-subject-to-toll-payment",
+    "toll_note": "MYTO CZ: stawka zależy od klasy drogi, DMC, osi oraz klas Euro i CO2; użyj kalkulatora MYTO CZ.",
+    "restriction_note": "Sprawdź ograniczenia tonażowe oraz zakazy weekendowe/świąteczne."
+  },
+  {
+    "code": "SK",
+    "name": "Słowacja",
+    "heavy_speed_cap_kph": 999,
+    "light_speed_cap_kph": 999,
+    "toll_model": "eMyto — opłata elektroniczna na wskazanych odcinkach",
+    "toll_url": "https://ndsas.sk/public/en/charging/electronic-toll",
+    "toll_note": "Elektroniczne myto: zależy od odcinka, kategorii pojazdu, klasy emisji i liczby osi; użyj kalkulatora NDS.",
+    "restriction_note": "Sprawdź lokalne ograniczenia wjazdu i zakazy ruchu."
+  },
+  {
+    "code": "FR",
+    "name": "Francja",
+    "heavy_speed_cap_kph": 999,
+    "light_speed_cap_kph": 999,
+    "toll_model": "Autostrady koncesyjne — taryfa operatora i klasy pojazdu",
+    "toll_url": "https://www.autoroutes.fr/en/tolls",
+    "toll_note": "Opłaty autostradowe zależą od operatora, klasy pojazdu i odcinka; użyj kalkulatora koncesjonariusza.",
+    "restriction_note": "Sprawdź strefy ZFE, wysokości i zakazy dla pojazdów ciężkich."
+  },
+  {
+    "code": "NL",
+    "name": "Niderlandy",
+    "heavy_speed_cap_kph": 999,
+    "light_speed_cap_kph": 999,
+    "toll_model": "Brak jednej ogólnokrajowej taryfy HGV w modelu",
+    "toll_url": "https://transport.ec.europa.eu/transport-modes/road/road-charging_en",
+    "toll_note": "Sprawdź aktualne opłaty i opłaty miejskie dla konkretnej trasy.",
+    "restriction_note": "Sprawdź strefy zeroemisyjne oraz ograniczenia miejskie."
+  }
+]
