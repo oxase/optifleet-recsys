@@ -96,6 +96,7 @@ def estimate_configuration_metrics(
     empty_distance_km: float = 0.0,
     country_toll_segments: list[dict] | None = None,
     toll_by_vehicle: dict[str, float] | None = None,
+    toll_missing_by_vehicle: dict[str, list[str]] | None = None,
 ) -> dict:
     individual_times: list[TimeEstimate] = []
     fuel_litres = 0.0
@@ -145,6 +146,10 @@ def estimate_configuration_metrics(
     fuel_cost = fuel_litres * fuel_price_pln
     total = fuel_cost + maintenance + dispatch + toll + driver_cost
     return {
+        "missing_toll_countries": sorted({
+            country for vehicle, count in zip(vehicles, counts) if count
+            for country in (toll_missing_by_vehicle or {}).get(vehicle.get("id"), [])
+        }),
         "eta_hours": eta,
         "driver_hours": driver_hours,
         "fuel_litres": fuel_litres,

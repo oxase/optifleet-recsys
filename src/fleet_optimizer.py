@@ -75,7 +75,7 @@ def enumerate_feasible_configurations(
                 continue
             if require_tail_lift and any(not vehicle["tail_lift"] for vehicle in selected):
                 continue
-            if cargo.temperature_controlled and any(vehicle.get("temperature_controlled") != True for vehicle in selected):
+            if any(bool(vehicle.get("temperature_controlled", False)) != cargo.temperature_controlled for vehicle in selected):
                 continue
             if not all(vehicle_accepts_single_unit(vehicle, cargo) for vehicle in selected):
                 continue

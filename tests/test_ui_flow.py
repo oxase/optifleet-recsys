@@ -1,0 +1,99 @@
+import asyncio
+import sys
+from pathlib import Path
+
+import pytest
+from streamlit.testing.v1 import AppTest
+
+APP_PATH = Path(__file__).parents[1] / "app.py"
+
+
+@pytest.fixture
+def application(monkeypatch):
+    if sys.platform == "win32":
+        # AppTest runs scripts synchronously. A socket-free loop avoids the
+        # Windows sandbox blocking the test runner's loopback wakeup socket.
+        class TestLoop(asyncio.SelectorEventLoop):
+            def _make_self_pipe(self):
+                pass
+
+            def _close_self_pipe(self):
+                pass
+
+            def _write_to_self(self):
+                pass
+
+        monkeypatch.setattr(asyncio, "new_event_loop", TestLoop)
+    app = AppTest.from_file(str(APP_PATH)).run(timeout=60)
+    assert not app.exception
+    return app
+
+
+def click(app, label):
+    next(button for button in app.button if button.label == label).click()
+    app.run(timeout=60)
+    assert not app.exception, app.exception
+
+
+def complete_route(app):
+    click(app, "Potwierdź trasę")
+    app.checkbox(key="ui_toll_scope_confirmed").check()
+    click(app, "Potwierdź trasę i przejdź do ładunku")
+
+
+def complete_cargo(app):
+    click(app, "Potwierdź ładunek")
+    assert "ui_has_ramp" in [box.key for box in app.checkbox]
+    assert not app.expander
+    click(app, "Potwierdź ograniczenia odbiorcy")
+    assert any(expander.label == "Priorytety użytkownika" and expander.proto.expanded for expander in app.expander)
+    app.checkbox(key="ui_fees_confirmed").check()
+    click(app, "Oblicz rekomendacje")
+    assert app.session_state["wizard_step"] == 3
+
+
+def test_progressive_sections_and_temperature_filter(application):
+    app = application
+    assert "ui_fuel_price" not in [number.key for number in app.number_input]
+    app.radio(key="ui_route_mode").set_value("Ręcznie")
+    app.run(timeout=60)
+    complete_route(app)
+    assert "ui_has_ramp" not in [box.key for box in app.checkbox]
+    complete_cargo(app)
+    assert all(not vehicle["temperature_controlled"] for result in app.session_state["result_bundle"]["ranked"] for vehicle in result["vehicles"])
+    click(app, "Edytuj ładunek i priorytety")
+    assert app.number_input(key="ui_weight").value == 2600
+    assert "ui_has_ramp" not in [box.key for box in app.checkbox]
+    app.checkbox(key="ui_temperature").check()
+    app.run(timeout=60)
+    complete_cargo(app)
+    assert all(vehicle["temperature_controlled"] for result in app.session_state["result_bundle"]["ranked"] for vehicle in result["vehicles"])
+    assert app.session_state["scroll_sequence"] >= 7
+
+
+def test_non_tariff_route_allows_default_partial_cost(application, monkeypatch):
+    import src.routing_service
+    calls = []
+
+    def route(origin, destination):
+        calls.append((origin, destination))
+        return {
+            "distance_km": 1600.0, "country_codes": ["PL", "DE", "FR"],
+            "country_distance_km": {"PL": 450, "DE": 700, "FR": 450},
+            "coordinates": [[21.0, 52.0], [2.4, 48.8]], "source": "Mock route",
+        }
+
+    monkeypatch.setattr(src.routing_service, "osrm_route", route)
+    app = application
+    app.text_input(key="ui_destination").set_value("Paryż, Francja")
+    click(app, "Wyznacz trasę")
+    assert calls == [("Warszawa, Polska", "Paryż, Francja")]
+    assert app.number_input(key="ui_distance_km").value == 1600
+    assert len(app.get("plotly_chart")) == 1
+    complete_route(app)
+    complete_cargo(app)
+    assert not app.error
+    assert app.warning
+    ranked = app.session_state["result_bundle"]["ranked"]
+    assert ranked
+    assert all("FR" in result["missing_toll_countries"] for result in ranked)

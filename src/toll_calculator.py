@@ -37,9 +37,18 @@ def vehicle_toll_quote(vehicle: dict, segments: list[dict], travel_date: date, t
         if rate is None:
             missing.append(segment["country"])
             continue
-        km = float(segment["paid_km"]) + float(segment["empty_paid_km"])
+        if rate == 0:
+            continue
+        distances = [segment["paid_km"], segment["empty_paid_km"]]
+        if any(value is None or math.isnan(float(value)) for value in distances):
+            missing.append(segment["country"])
+        km = sum(float(value) for value in distances if value is not None and not math.isnan(float(value)))
         fx = float(segment["fx"])
         if not math.isfinite(km) or km < 0 or not math.isfinite(fx) or fx <= 0:
             raise ValueError("Kilometry muszą być nieujemne, a kurs dodatni.")
         total += km * rate * fx
-    return {"amount_pln": None if missing else round(total, 2), "missing_countries": sorted(set(missing))}
+    return {
+        "amount_pln": None if missing else round(total, 2),
+        "known_amount_pln": round(total, 2),
+        "missing_countries": sorted(set(missing)),
+    }

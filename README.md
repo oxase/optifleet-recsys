@@ -12,7 +12,7 @@ Edukacyjny system rekomendacyjny dla doboru transportu drogowego w Polsce i Euro
 - Pokazuje mapę z przebiegiem OSRM, proponuje kraje trasy oraz automatycznie zaznacza przewóz międzynarodowy; użytkownik zawsze może poprawić wynik.
 - Uwzględnia różne spalanie i stawki kierowców dla każdego typu pojazdu, koszt zmienny, koszt podstawienia, puste kilometry oraz edytowalne oszacowanie opłat drogowych.
 - Rozlicza opłaty osobno dla każdego typu pojazdu, kraju, klasy drogi PL oraz płatnych kilometrów z ładunkiem i na pusto.
-- Zawiera 12 przykładowych pojazdów, w tym furgon do małych ładunków, bus kontenerowy i plandekę, solówki 7,5/12/18 t, naczepy standard/firanka/Mega oraz chłodnie 18 t i 13,6 m. Katalog jest edytowalny w interfejsie dla bieżącej sesji.
+- Zawiera 15 przykładowych pojazdów, w tym furgon do małych ładunków, bus kontenerowy i plandekę, solówki 7,5/12/18 t, naczepy standard/firanka/Mega oraz chłodnie 18 t i 13,6 m. Katalog jest edytowalny w interfejsie dla bieżącej sesji.
 - Oblicza emisję CO2e na podstawie zużycia paliwa oraz szereguje warianty metodą TOPSIS.
 - Zawiera moduł ML: `RandomForestClassifier` przewiduje ryzyko opóźnienia operacyjnego dla każdego wariantu. Model jest uczony na reprodukowalnych danych syntetycznych i wynik ryzyka jest dodatkowym kryterium rankingu TOPSIS.
 - Zgłasza niezbędne i opcjonalne usługi dodatkowe.
@@ -29,8 +29,8 @@ python -m streamlit run app.py
 
 ## Interfejs
 
-1. **Trasa i ekonomia** otwierają się na głównej stronie. Użytkownik podaje trasę, ogląda mapę OSRM, uzupełnia koszty, datę przejazdu i kilometry odcinków płatnych.
-2. Po potwierdzeniu otwiera się **Planowanie przewozu** z ładunkiem, ograniczeniami i domyślnie rozwiniętymi priorytetami. Można edytować katalog i dopłaty drogowe dla każdego typu pojazdu.
+1. Najpierw widoczna jest **Trasa**. Formularz miast wyszukuje po Enterze lub przycisku. Po potwierdzeniu pojawiają się **Ekonomia** i odcinki płatne, w dotychczasowych miejscach. Kurs EUR/PLN jest wspólny dla całej wyceny.
+2. **Planowanie przewozu** odsłania kolejno ładunek, ograniczenia odbiorcy oraz rozwinięte priorytety i pozostałe ustawienia. Przejścia ustawiają widok na górze strony, a odsłonięcie priorytetów przewija do tej sekcji. Zmiana wcześniejszych danych wymaga ponownego potwierdzenia ich sekcji.
 3. Przycisk **Oblicz rekomendacje** uruchamia dobór i ML. Dopiero wtedy dostępne są **Rekomendacje** oraz **Model AI i założenia**. Przyciski edycji przywracają poprzednie dane.
 
 Wyniki są przechowywane w sesji. Miary wykresu przełączają się w przeglądarce przez menu Plotly, bez ponownego uruchamiania doboru i predykcji. Wykres obejmuje pierwszych 30 pozycji, a tabela cały ranking.
@@ -50,7 +50,7 @@ Wyniki są przechowywane w sesji. Miary wykresu przełączają się w przegląda
 
 Migawka w data/toll_rates.json zawiera opublikowane taryfy PL, DE i AT, źródła i daty. Dobór stawki uwzględnia odpowiednio DMC lub masę techniczną F.1, osie, Euro, CO₂ i klasę drogi. Dystans opłat obejmuje osobno płatne kilometry z ładunkiem i na pusto. Użytkownik potwierdza ich zakres.
 
-Kwota na pojazd obejmuje taryfę standardową i dopłaty. Pełna kwota z kalkulatora zastępuje oba składniki. Dla krajów, klas lub dat bez wbudowanej taryfy należy wpisać pełną kwotę i źródło. Użytkownik uwzględnia także winiety, koncesje oraz przejazdy specjalne dla busów. Kurs 4,25 PLN/EUR jest edytowalnym przykładem.
+Kwota na pojazd obejmuje taryfę standardową i dopłaty. Pełna kwota z kalkulatora zastępuje oba składniki. Dla krajów, klas lub dat bez wbudowanej taryfy można wpisać pełną kwotę i źródło. Puste kilometry oraz brak taryfy pozwalają kontynuować z kosztem częściowym, oznaczonym na kartach i w rankingu. Budżet jest wtedy sprawdzany względem znanych kosztów i nie potwierdza pełnej wykonalności finansowej. Użytkownik uwzględnia także winiety, koncesje oraz przejazdy specjalne dla busów. Kurs 4,25 PLN/EUR jest edytowalnym przykładem.
 
 Podstawowe taryfy Austrii są netto. Dane wyceny należy utrzymywać na spójnej podstawie netto. Aplikacja nie rozlicza podatków ani zaokrągleń poszczególnych odcinków operatorów. [Przegląd parametrów i źródeł](docs/PARAMETER_AUDIT.md) opisuje zakres taryf i ograniczenia.
 
@@ -80,3 +80,10 @@ pytest -q
 ```
 
 
+
+
+## Uzupełnianie danych i zakres wyniku
+
+OSRM nie rozpoznaje wiarygodnie płatnych kilometrów, dlatego pola startują puste. Jawne zero oznacza potwierdzony brak płatnego dystansu. Brak danych nie jest uznawany za potwierdzoną zerową opłatę. W wynikach widoczna jest lista krajów wymagających uzupełnienia. Ręczna pełna kwota z kalkulatora domyka zakres opłat danego pojazdu.
+
+Zwykły ładunek korzysta wyłącznie z pojazdów bez chłodni. Kontrola temperatury wybiera wyłącznie chłodnie. Katalog zawiera chłodnie 3,5/7,5/12/18 t z windą oraz zestaw chłodniczy 40 t. Parametry nowych pozycji są scenariuszami edukacyjnymi i wymagają danych pojazdu.

@@ -47,7 +47,7 @@ Etykieta opóźnienia jest probabilistyczna i opiera się na jawnie opisanych za
 Pełny przegląd każdej grupy parametrów, korekt geometrii floty i ograniczeń kosztów zawiera [PARAMETER_AUDIT.md](PARAMETER_AUDIT.md). Aktualną implementację opłat opisuje ta sekcja oraz przegląd.
 
 - data/toll_rates.json przechowuje taryfy PL, DE i AT z datami i źródłami.
-- Dla pozostałych krajów, klas i dat użytkownik wprowadza pełne kwoty z kalkulatora wraz ze źródłem.
+- Dla pozostałych krajów, klas i dat użytkownik może wprowadzić pełne kwoty z kalkulatora wraz ze źródłem. Bez tych danych koszt jest jawnie częściowy i nie blokuje demonstracji.
 - Stawka taryfowa jest stosowana do zadeklarowanych kilometrów sieci płatnej, łącznie z odcinkami pustymi.
 - OSRM nie dostarcza wiarygodnego podziału dróg płatnych.
 - Niderlandy pobierają opłatę kilometrową od 01.07.2026. Profil ma link do aktualnych taryf operatora.

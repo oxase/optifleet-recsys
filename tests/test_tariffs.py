@@ -83,3 +83,36 @@ def test_batch_predictions_preserve_single_prediction():
 def test_extended_day_is_used_once():
     estimate = estimate_single_driver_time(2000, 100, True, True, 0)
     assert estimate.daily_rest_hours == 22
+
+
+def test_missing_distance_preserves_known_cost_without_claiming_complete_quote():
+    quote = vehicle_toll_quote({"dmc_t": 40, "axles": 5}, [
+        {"country": "DE", "road_class": "A/S", "paid_km": None, "empty_paid_km": 50, "fx": 4},
+        {"country": "FR", "road_class": "A/S", "paid_km": None, "empty_paid_km": 0, "fx": 4},
+    ], TODAY, TARIFFS)
+    assert quote["amount_pln"] is None
+    assert quote["known_amount_pln"] == 69.6
+    assert quote["missing_countries"] == ["DE", "FR"]
+
+
+def test_unknown_tolls_are_carried_into_configuration():
+    vehicle = json.loads((ROOT / "data/fleet_catalog.json").read_text(encoding="utf-8"))[0]
+    metrics = estimate_configuration_metrics([vehicle], [1], 100,
+        [{"heavy_speed_cap_kph": 80, "light_speed_cap_kph": 140}], False, 0, 0, 0, False, 0,
+        toll_by_vehicle={vehicle["id"]: 20}, toll_missing_by_vehicle={vehicle["id"]: ["FR"]})
+    assert metrics["toll_cost_pln"] == 20
+    assert metrics["missing_toll_countries"] == ["FR"]
+
+
+def test_dry_cargo_excludes_refrigerated_vehicles():
+    from src.fleet_optimizer import enumerate_feasible_configurations
+    fleet = json.loads((ROOT / "data/fleet_catalog.json").read_text(encoding="utf-8"))
+    inputs = {"distance_km": 1, "country_profiles": [{"heavy_speed_cap_kph": 80, "light_speed_cap_kph": 140}],
+              "international_or_cabotage": False, "fuel_price_pln": 0, "driver_rate_multiplier": 1,
+              "toll_pln_per_heavy_km": 0, "allow_ten_hour_day": False, "operation_hours": 0}
+    configurations = enumerate_feasible_configurations(fleet, Cargo(100, 1, 1, 1, 1, 0, False, 0, False), None, False, 1, inputs)
+    assert configurations
+    assert all(not vehicle.get("temperature_controlled", False) for configuration in configurations for vehicle in configuration["vehicles"])
+    refrigerated = enumerate_feasible_configurations(fleet, Cargo(100, 1, 1, 1, 1, 0, False, 0, True), None, True, 1, inputs)
+    assert len(refrigerated) >= 4
+    assert all(vehicle["temperature_controlled"] for configuration in refrigerated for vehicle in configuration["vehicles"])

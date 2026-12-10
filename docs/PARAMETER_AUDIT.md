@@ -48,16 +48,16 @@ Katalog nie stanowi specyfikacji tych modeli producenta. Dane producentów słu�
 
 ## Taryfy
 
-Plik data/toll_rates.json zapisuje daty, waluty, stawki i źródła. Migawka została sprawdzona 10.12.2026. Aplikacja używa jej najpóźniej do 31.12.2026, potem wymaga pełnej kwoty z aktualnego kalkulatora. Ten zakres oznacza granicę utrzymywanej migawki projektu.
+Plik data/toll_rates.json zapisuje daty, waluty, stawki i źródła. Migawka została sprawdzona 10.12.2026. Aplikacja używa jej najpóźniej do 31.12.2026, potem pozostawia opłatę nieuzupełnioną do podania kwoty z aktualnego kalkulatora. Ten zakres oznacza granicę utrzymywanej migawki projektu.
 
 | Państwo | Obsługiwany zakres | Istotne warunki |
 | --- | --- | --- |
 | PL | e-TOLL od 01.02.2026, A/S i G/GP, wszystkie grupy Euro w tabeli | DMC powyżej 3,5 i poniżej 12 t oraz co najmniej 12 t. Dla Euro 5/6 odpowiednio A/S 0,41 i 0,56 PLN/km, G/GP 0,34 i 0,42 PLN/km. |
 | DE | Tabela Toll Collect od 01.07.2024, Euro 6, klasy CO₂ 1–4 | Masa techniczna F.1. Klasy >3,5–<7,5, 7,5–<12, 12–18 t, następnie >18 t z podziałem na osie. Dla Euro 6 i CO₂ 1 odpowiednio 0,151 / 0,177 / 0,238 / 0,303 / 0,324 / 0,348 EUR/km. |
 | AT | GO-Maut 2026, Euro VI, klasy CO₂ 1–4, 2/3/4+ osi | Stawki netto. Dla CO₂ 1 odpowiednio 0,2774 / 0,3856 / 0,5724 EUR/km. Odcinki specjalne, A12 i nocny Brenner wymagają kalkulatora operatora. |
-| Pozostałe kraje i klasy | Pełna kwota na pojazd z kalkulatora operatora | Kwota w PLN obejmuje również odcinki puste, walutę oraz wymagane winiety i opłaty specjalne. Zapisywane jest źródło użytkownika. |
+| Pozostałe kraje i klasy | Pełna kwota na pojazd z kalkulatora operatora | Opcjonalna kwota w PLN obejmuje odcinki puste, walutę oraz wymagane winiety i opłaty specjalne. Zapisywane jest źródło użytkownika. Przy braku kwoty wynik pozostaje częściowy. |
 
-Nie wolno traktować wszystkich kilometrów OSRM jako płatnych. Użytkownik podaje kilometry płatne z ładunkiem i na pusto osobno dla kraju i klasy drogi PL. Podział nie może przekraczać dystansów całej trasy. Zero wymaga świadomego potwierdzenia. Kurs EUR jest wprowadzanym parametrem, domyślne 4,25 jest przykładem. W Polsce kurs wynosi 1.
+Nie wolno traktować wszystkich kilometrów OSRM jako płatnych. Użytkownik podaje kilometry płatne z ładunkiem i na pusto osobno dla kraju i klasy drogi PL. Podział nie może przekraczać dystansów całej trasy. Pola płatnych kilometrów startują puste. Jawne zero wymaga potwierdzenia. Kurs EUR jest jednym wspólnym parametrem, domyślne 4,25 jest przykładem. Wewnętrzny kurs PLN wynosi 1.
 
 Opłata jest ustalana osobno dla każdego typu pojazdu i mnożona przez liczbę aut. Zapisana masa techniczna odpowiada DMC wyłącznie w przykładowym katalogu. Można ją zmienić. Katalog zakłada 2 osie solówek i 5 osi zestawów oraz klasę CO₂ 1. Klasę należy potwierdzić dokumentami. Brak podpiętej taryfy pozostawia kwotę nieuzupełnioną. Ręczna pełna kwota zastępuje taryfę bazową oraz dopłaty.
 
@@ -103,3 +103,12 @@ Profil Niderlandów zaktualizowano. Obowiązuje system opłaty kilometrowej od 1
 Krok pierwszy obejmuje trasę, mapę, ekonomię i płatne odcinki. Potwierdzenie otwiera ładunek, ograniczenia i domyślnie rozwinięte priorytety. Dopiero przycisk obliczenia wykonuje dobór floty i ML. Trzeci krok udostępnia rekomendacje oraz model i założenia.
 
 Kombinacje floty są enumerowane jeden raz. Budżet i termin filtrują gotową listę. Random Forest otrzymuje wszystkie wiersze w jednym wywołaniu zamiast osobnych wywołań dla każdej kombinacji. Wynik przechowywany jest w sesji. Pięć serii wykresu ładowanych jest od razu. Menu Plotly przełącza ich widoczność w przeglądarce bez żądania do Streamlit. Wykres pokazuje pierwszych 30 pozycji, a tabela pełny ranking.
+
+
+## Aktualizacja przebiegu formularza i brakujących danych
+
+Sekcje zachowują wcześniejsze miejsca, a potwierdzenia odsłaniają kolejne części formularza. Widok przechodzi na górę po zmianie kroku. Po potwierdzeniu ograniczeń odbiorcy przewija do priorytetów. Formularz wyszukiwania miast obsługuje Enter. Wymaga Streamlit co najmniej 1.52 ze względu na przewijanie przez st.html.
+
+Brak pełnej kwoty dla kraju bez taryfy wcześniej blokował rekomendację mimo zaznaczenia potwierdzenia. Obecnie wynik zawiera znaną część kosztu oraz listę brakujących krajów. Tak samo działa brak płatnych kilometrów. Pole potwierdzenia oznacza zapoznanie się z zakresem. Pełna kwota z kalkulatora z podanym źródłem pozwala uzupełnić brakujące opłaty. Przy koszcie częściowym budżet filtruje dolną granicę znanego kosztu.
+
+Dodano trzy konfiguracje chłodnicze z windą. Bus 3,5 t ma scenariuszową ładowność 650 kg, 4 EPAL i wnętrze 3,8 × 2,05 × 2 m. Solówka 7,5 t ma 2500 kg, 14 EPAL i wnętrze 6,1 × 2,45 × 2,25 m. Solówka 12 t ma 5500 kg, 18 EPAL i wnętrze 7,3 × 2,45 × 2,45 m. Ich parametry wymagają potwierdzenia dla konkretnej zabudowy. Łącznie katalog ma 15 pozycji i 5 typów chłodni, z czego 4 z windą. Zwykłe przewozy wykluczają wszystkie chłodnie.
