@@ -1,5 +1,9 @@
 # OptiFleet RecSys
 
+**[Otwórz aplikację OptiFleet RecSys w przeglądarce](https://optifleet-recsys-gt5weldpergu6p252tjzm5.streamlit.app/)**
+
+Aplikacja jest publiczna i dostępna bez logowania.
+
 Edukacyjny system rekomendacyjny dla doboru transportu drogowego w Polsce i Europie. Aplikacja porównuje wykonalne kombinacje pojazdów, np. dwa pojazdy lekkie, solówkę i zestaw z naczepą, a następnie wskazuje wariant **Smart Match**, **Economy** i **Time-Critical**.
 
 > Projekt jest narzędziem demonstracyjnym, a nie systemem dyspozytorskim ani poradą prawną. Trasa z OSRM ma profil samochodowy; przed zleceniem przewozu należy zweryfikować rzeczywiste ograniczenia drogi, dostępność floty, opłaty i przepisy lokalne.
