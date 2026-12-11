@@ -42,6 +42,8 @@ def estimate_single_driver_time(
     operation_hours: float,
     reduced_daily_rest: bool = False,
 ) -> TimeEstimate:
+    if not all(math.isfinite(value) for value in (distance_km, speed_kph, operation_hours)) or distance_km < 0 or speed_kph <= 0 or operation_hours < 0:
+        raise ValueError("Dystans i czas operacji muszą być nieujemne i skończone, a prędkość dodatnia.")
     driving = distance_km / speed_kph
     if not tacho_required:
         return TimeEstimate(driving, 0.0, 0.0, operation_hours, False)
@@ -98,6 +100,10 @@ def estimate_configuration_metrics(
     toll_by_vehicle: dict[str, float] | None = None,
     toll_missing_by_vehicle: dict[str, list[str]] | None = None,
 ) -> dict:
+    if len(vehicles) != len(counts) or not any(counts) or any(not isinstance(count, int) or count < 0 for count in counts):
+        raise ValueError("Konfiguracja musi zawierać dodatnią liczbę pojazdów i poprawne liczniki.")
+    if any(not math.isfinite(value) or value < 0 for value in (distance_km, empty_distance_km, fuel_price_pln, driver_rate_multiplier, toll_pln_per_heavy_km, operation_hours)):
+        raise ValueError("Dystanse, koszty i czasy muszą być nieujemne i skończone.")
     individual_times: list[TimeEstimate] = []
     fuel_litres = 0.0
     maintenance = 0.0
@@ -163,4 +169,5 @@ def estimate_configuration_metrics(
         "tacho_applies": any(delivery.tacho_applies for delivery, _, _ in individual_times),
         "daily_rest_hours": max(delivery.daily_rest_hours for delivery, _, _ in individual_times),
     }
+
 

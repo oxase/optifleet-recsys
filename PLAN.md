@@ -21,7 +21,7 @@ OptiFleet RecSys to system wspomagania decyzji dla przewozu drogowego w Polsce i
 2. Dla pozostałych oblicz koszt, ETA, emisję i wykorzystanie oraz przewidź ryzyko opóźnienia modelem Random Forest.
 3. Znormalizuj kryteria; koszt, ETA, CO2e i ryzyko opóźnienia są kosztami, wykorzystanie jest korzyścią.
 4. Zastosuj TOPSIS z wagami użytkownika.
-5. Pokaż trzy różne warianty: najwyższy wynik, najniższy koszt i najkrótsza ETA.
+5. Pokaż maksymalnie trzy różne warianty: najwyższy wynik, najniższy koszt innej konfiguracji i najkrótsza ETA spośród pozostałych. Przy mniejszej liczbie wariantów karty nie powtarzają konfiguracji.
 
 ## Korekty prawne i techniczne
 
@@ -37,3 +37,4 @@ OptiFleet RecSys to system wspomagania decyzji dla przewozu drogowego w Polsce i
 1. **MVP (obecnie):** dane przykładowe, ręczny lub OSRM dystans z mapą, wykrywanie krajów tranzytowych do ręcznego potwierdzenia, ładunek paletowy, TOPSIS, reguły usług i puste kilometry.
 2. **Wersja akademicka (obecnie):** syntetyczny zbiór 2 500 dostaw, Random Forest, podział trening/test, Accuracy, Precision, Recall, F1, ROC-AUC oraz analiza ważności cech.
 3. **Wersja produkcyjna:** trening modelu na historycznych zleceniach, routing HGV, aktualne opłaty per odcinek, dane o zakazach/strefach, dostępność kierowców i pełny packing.
+

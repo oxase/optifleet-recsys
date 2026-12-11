@@ -29,10 +29,16 @@ def load_json(name: str) -> list[dict] | dict:
 
 
 @st.cache_resource
-def load_delay_model():
-    """Train the small reproducible ML model once per Streamlit process."""
+def load_delay_model(data_version: int):
+    """Cache training per dataset modification time, passed as data_version."""
     data = pd.read_csv(ROOT / "data" / "synthetic_deliveries.csv")
     return train_delay_model(data)
+
+
+@st.cache_data(ttl=3600, max_entries=128, show_spinner=False)
+def load_route(origin: str, destination: str) -> dict:
+    """Reuse successful routes without repeating public-service requests."""
+    return osrm_route(origin, destination)
 
 
 def money(value: float) -> str:
@@ -261,16 +267,16 @@ if st.session_state.wizard_step == 1:
                 search_route = st.form_submit_button("Wyznacz trasę", type="primary")
             if search_route:
                 reset_route_confirmation()
+                st.session_state.route_data = None
                 try:
                     with st.spinner("Wyznaczanie trasy i wykrywanie krajów..."):
-                        route_data = osrm_route(origin, destination)
+                        route_data = load_route(origin.strip(), destination.strip())
                         route_data["query"] = (origin.strip(), destination.strip())
                         st.session_state.route_data = route_data
                         st.session_state["ui_distance_km"] = float(route_data["distance_km"])
                         known_codes = [code for code in route_data["country_codes"] if code in country_by_code]
-                        if known_codes:
-                            st.session_state.countries_on_route = known_codes
-                            st.session_state.international_transport = len(known_codes) > 1
+                        st.session_state.countries_on_route = known_codes
+                        st.session_state.international_transport = len(known_codes) > 1
                 except (requests.RequestException, ValueError) as error:
                     st.error(f"Nie udało się pobrać trasy: {error}")
             route_data = st.session_state.route_data
@@ -293,7 +299,9 @@ if st.session_state.wizard_step == 1:
     with map_column:
         if route_mode == "OSRM + mapa" and route_data:
             st.plotly_chart(route_map(route_data), width="stretch", config={"displayModeBar": False})
-            st.caption("Trasa samochodowa OSRM. Kraje i kilometry są przybliżone. Przed przewozem sprawdź przebieg HGV.")
+            st.caption("Trasa samochodowa OSRM · dane © OpenStreetMap contributors. Przed przewozem potwierdź kraje tranzytowe i przebieg HGV.")
+            for warning in route_data.get("warnings", []):
+                st.warning(warning)
         elif route_mode == "OSRM + mapa":
             st.info("Wpisz punkty i pobierz trasę, aby wyświetlić mapę.")
         else:
@@ -321,9 +329,13 @@ if st.session_state.wizard_step == 1:
             segment_rows = [{"country": code, "road_class": "A/S", "paid_km": None, "empty_paid_km": 0.0 if empty_distance == 0 else None} for code in selected_codes]
             segment_signature = hashlib.sha256(json.dumps([selected_codes, route_data.get("query") if route_data else None, distance_km, empty_distance], sort_keys=True).encode()).hexdigest()[:12]
             segment_storage_key = f"segments_{segment_signature}"
-            segment_rows = st.session_state.get(segment_storage_key, segment_rows)
-            segment_rows = [{key: value for key, value in row.items() if key != "fx"} for row in segment_rows]
-            segment_frame = st.data_editor(pd.DataFrame(segment_rows), key=f"ui_{segment_storage_key}", hide_index=True, num_rows="dynamic", width="stretch",
+            editor_key = f"ui_segments_v2_{segment_signature}"
+            base_key = f"base_{segment_storage_key}"
+            if editor_key not in st.session_state or base_key not in st.session_state:
+                saved_rows = st.session_state.get(segment_storage_key, segment_rows)
+                st.session_state[base_key] = [{key: value for key, value in row.items() if key != "fx"} for row in saved_rows]
+            segment_rows = st.session_state[base_key]
+            segment_frame = st.data_editor(pd.DataFrame(segment_rows, columns=["country", "road_class", "paid_km", "empty_paid_km"]), key=editor_key, hide_index=True, num_rows="dynamic", width="stretch",
                 column_config={
                     "country": st.column_config.SelectboxColumn("Kod kraju", options=selected_codes, required=True),
                     "road_class": st.column_config.SelectboxColumn("Klasa drogi PL", options=["A/S", "G/GP"], required=True),
@@ -593,7 +605,11 @@ if st.session_state.wizard_step == 2:
                 if (not use_budget or configuration["total_cost_pln"] <= max_budget)
                 and (deadline_eta_hours is None or configuration["eta_hours"] <= deadline_eta_hours)
             ]
-            delay_model = load_delay_model()
+            try:
+                delay_model = load_delay_model((ROOT / "data" / "synthetic_deliveries.csv").stat().st_mtime_ns)
+            except (OSError, ValueError, TypeError) as error:
+                st.error(f"Nie można przygotować modelu opóźnień. Sprawdź plik danych syntetycznych. Szczegóły: {error}")
+                st.stop()
             risks = configurations_delay_risk(
                 delay_model, configurations, distance_km=distance_km,
                 country_count=len(selected_codes), international=international,
@@ -676,7 +692,7 @@ with results_tab:
             - **Najszybsza alternatywa** — inny wariant o najkrótszym ETA; wybierz go, gdy najważniejszy jest termin dostawy.
             - **Koszt** obejmuje paliwo, eksploatację, pracę kierowcy, podstawienie i opłaty drogowe. **ETA** to szacowany czas do dostawy. **CO₂e** to estymowana emisja. **Ryzyko opóźnienia** pochodzi z modelu ML na danych syntetycznych. **Wynik dopasowania** (TOPSIS) łączy wszystkie kryteria — wyższy jest lepszy.
             """)
-        recommendation_columns = st.columns(3)
+        recommendation_columns = st.columns(len(recommendations))
         for column, (kind, result) in zip(recommendation_columns, recommendations.items()):
             with column:
                 render_recommendation(kind, result)
@@ -752,5 +768,6 @@ with details_tab:
             st.warning("Model zastosował dzień 10 h. W rzeczywistości przedłużenie do 10 h wolno zastosować najwyżej dwa razy w tygodniu.")
         for profile in profiles:
             st.write(f"**{profile['name']}**: {profile['toll_note']} {profile['restriction_note']}")
+
 
 

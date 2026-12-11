@@ -18,7 +18,8 @@ def published_rate(vehicle: dict, country: str, road_class: str, travel_date: da
     co2 = str(int(vehicle.get("co2_class", 1)))
     if country == "PL":
         euro_column = 0 if euro <= 2 else 1 if euro == 3 else 2 if euro == 4 else 3
-        return tariff["rates"][road_class][int(mass >= 12)][euro_column]
+        rates = tariff["rates"].get(road_class)
+        return rates[int(mass >= 12)][euro_column] if rates else None
     if euro != 6 or co2 not in tariff["euro6_co2"]:
         return None
     axles = int(vehicle.get("axles", 2))
@@ -35,6 +36,11 @@ def vehicle_toll_quote(vehicle: dict, segments: list[dict], travel_date: date, t
     missing_distance = []
     missing_tariff = []
     for segment in segments:
+        distances = [segment["paid_km"], segment["empty_paid_km"]]
+        known_distances = [float(value) for value in distances if value is not None and not math.isnan(float(value))]
+        fx = float(segment["fx"])
+        if any(not math.isfinite(value) or value < 0 for value in known_distances) or not math.isfinite(fx) or fx <= 0:
+            raise ValueError("Każdy płatny dystans musi być nieujemny i skończony, a kurs dodatni.")
         rate = published_rate(vehicle, segment["country"], segment["road_class"], travel_date, tariffs)
         if rate is None:
             missing.append(segment["country"])
@@ -42,14 +48,10 @@ def vehicle_toll_quote(vehicle: dict, segments: list[dict], travel_date: date, t
             continue
         if rate == 0:
             continue
-        distances = [segment["paid_km"], segment["empty_paid_km"]]
         if any(value is None or math.isnan(float(value)) for value in distances):
             missing.append(segment["country"])
             missing_distance.append(segment["country"])
-        km = sum(float(value) for value in distances if value is not None and not math.isnan(float(value)))
-        fx = float(segment["fx"])
-        if not math.isfinite(km) or km < 0 or not math.isfinite(fx) or fx <= 0:
-            raise ValueError("Kilometry muszą być nieujemne, a kurs dodatni.")
+        km = sum(known_distances)
         total += km * rate * fx
     return {
         "amount_pln": None if missing else round(total, 2),
@@ -58,3 +60,4 @@ def vehicle_toll_quote(vehicle: dict, segments: list[dict], travel_date: date, t
         "missing_distance_countries": sorted(set(missing_distance)),
         "missing_tariff_countries": sorted(set(missing_tariff)),
     }
+

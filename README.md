@@ -75,6 +75,8 @@ PLAN.md     zaktualizowany plan projektu
 
 ## Testy
 
+Przegląd usterek z 11.12.2026 oraz wyniki testów opisuje [BUGFIX_AUDIT.md](docs/BUGFIX_AUDIT.md). Routing obsługuje błędne odpowiedzi usług, zachowuje poprawną mapę przy awarii rozpoznawania krajów i korzysta z pamięci podręcznej.
+
 ```powershell
 pytest -q
 ```
@@ -91,4 +93,5 @@ OSRM nie rozpoznaje wiarygodnie płatnych kilometrów, dlatego pola startują pu
 Zwykły ładunek korzysta wyłącznie z pojazdów bez chłodni. Kontrola temperatury wybiera wyłącznie chłodnie. Katalog zawiera chłodnie 3,5/7,5/12/18 t z windą oraz zestaw chłodniczy 40 t. Parametry nowych pozycji są scenariuszami edukacyjnymi i wymagają danych pojazdu.
 
 Sekcje odsłaniają się z krótką animacją zanikania przezroczystości i przesunięcia. Ustawienie systemowe ograniczenia animacji wyłącza efekt oraz płynne przewijanie. Jednorazowe polecenie przewinięcia ma stały kontener, dzięki czemu zwykłe edycje nie przesuwają kolejnych sekcji.
+
 

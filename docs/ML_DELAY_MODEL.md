@@ -26,3 +26,10 @@ To demonstracja ML na danych syntetycznych, nie model produkcyjny. Wyniki walida
 
 Interfejs przekazuje cechy wszystkich konfiguracji do jednego wywołania predict_proba. Test porównuje wynik z dotychczasową predykcją pojedynczej konfiguracji. Cechy i sposób treningu pozostają zgodne z opisem poniżej. Miesiąc pochodzi z daty przejazdu wskazanej w kroku pierwszym. Obliczenie odbywa się po potwierdzeniu zlecenia, a wynik jest przechowywany w sesji.
 
+## Korekta generatora — 11.12.2026
+
+Odpoczynek jest obliczany dla pojazdów powyżej 3,5 t oraz busów powyżej 2,5 t w zadeklarowanym transporcie międzynarodowym. Każde przekroczenie kolejnego dziewięciogodzinnego dnia jazdy dodaje odpoczynek, zamiast ograniczać cechę do maksymalnie 11 godzin. Zbiór 2500 rekordów odtworzono z tym samym ziarnem 42. Etykiety i metryki mogą zmienić się względem poprzedniej wersji.
+
+Model jest przeuczany po zmianie pliku CSV. Dane z brakującymi lub nieskończonymi cechami oraz bez obu klas etykiety są odrzucane z czytelnym komunikatem.
+
+

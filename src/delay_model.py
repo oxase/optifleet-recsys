@@ -55,7 +55,9 @@ def generate_synthetic_deliveries(rows: int = 2_500, random_state: int = 42) -> 
     country_count = np.clip(1 + (distance / 430 + rng.normal(0, 0.8, rows)).astype(int), 1, 6)
     international = np.where(country_count > 1, 1, rng.binomial(1, 0.05, rows))
     driving_hours = distance / np.where(dmc > 3.5, 72, 82)
-    daily_rest = np.where((dmc > 3.5) & (driving_hours > 9), 11.0, 0.0)
+    tacho_scope = (dmc > 3.5) | ((dmc > 2.5) & (international == 1))
+    rest_count = np.maximum(0, np.ceil(driving_hours / 9 - 1e-9) - 1)
+    daily_rest = np.where(tacho_scope, rest_count * 11.0, 0.0)
     operation_hours = np.round(rng.uniform(0.5, 4.0, size=rows), 2)
     empty_distance = rng.integers(0, 301, size=rows)
     temperature = rng.binomial(1, 0.13, size=rows)
@@ -101,6 +103,10 @@ def train_delay_model(data: pd.DataFrame, random_state: int = 42) -> TrainedDela
     missing = required.difference(data.columns)
     if missing:
         raise ValueError(f"Brakuje kolumn w danych treningowych: {', '.join(sorted(missing))}")
+    if data[TARGET_COLUMN].isna().any() or set(data[TARGET_COLUMN].unique()) != {0, 1} or data[TARGET_COLUMN].value_counts().min() < 4:
+        raise ValueError("Dane modelu muszą zawierać obie klasy 0 i 1, co najmniej po cztery rekordy bez brakujących etykiet.")
+    if not np.isfinite(data[FEATURE_COLUMNS].to_numpy(dtype=float)).all():
+        raise ValueError("Cechy modelu muszą zawierać skończone liczby bez braków.")
     x_train, x_test, y_train, y_test = train_test_split(
         data[FEATURE_COLUMNS], data[TARGET_COLUMN], test_size=0.25, random_state=random_state, stratify=data[TARGET_COLUMN]
     )
@@ -186,4 +192,5 @@ def configurations_delay_risk(model: TrainedDelayModel, configurations: list[dic
         return []
     rows = pd.DataFrame([configuration_features(configuration, **features) for configuration in configurations])
     return (model.classifier.predict_proba(rows[FEATURE_COLUMNS])[:, 1] * 100).tolist()
+
 

@@ -1,102 +1,160 @@
 from __future__ import annotations
 
-import requests
+from functools import lru_cache
+from math import asin, cos, isfinite, radians, sin, sqrt
+from threading import Lock
 import time
-from math import asin, cos, radians, sin, sqrt
+
+import requests
 
 
-USER_AGENT = "OptiFleetRecSys-educational-project/1.0"
+USER_AGENT = "OptiFleetRecSys/1.1 (+https://github.com/oxase/optifleet-recsys)"
+_nominatim_lock = Lock()
+_last_nominatim_request = 0.0
+MAX_ATTEMPTS = 3
+
+
+class RoutingError(ValueError):
+    """A user-readable failure of the public mapping services."""
+
+
+def _request_json(url: str, params: dict, service: str, *, nominatim: bool = False):
+    global _last_nominatim_request
+    for attempt in range(MAX_ATTEMPTS):
+        response = None
+        try:
+            if nominatim:
+                # All geocoding calls, including the two endpoints and retries,
+                # share the public service's one-request-per-second limit.
+                with _nominatim_lock:
+                    time.sleep(max(0.0, 1.1 - (time.monotonic() - _last_nominatim_request)))
+                    _last_nominatim_request = time.monotonic()
+                    response = requests.get(url, params=params, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=12)
+            else:
+                response = requests.get(url, params=params, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=15)
+            response.raise_for_status()
+            return response.json()
+        except (requests.RequestException, ValueError) as error:
+            status = response.status_code if response is not None else None
+            if status is not None and 400 <= status < 500 and status not in (408, 429):
+                raise RoutingError(f"{service} odmówiła obsługi zapytania (HTTP {status}). Możesz podać dystans ręcznie.") from error
+            delay = 0.5 * (2 ** attempt)
+            if status == 429:
+                retry_after = response.headers.get("Retry-After")
+                if retry_after:
+                    try:
+                        delay = max(delay, float(retry_after))
+                    except ValueError:
+                        delay = 6.0
+            if attempt == MAX_ATTEMPTS - 1 or delay > 5:
+                raise RoutingError(f"{service} jest chwilowo niedostępna lub zwróciła nieprawidłową odpowiedź. Spróbuj później albo wybierz dystans ręczny.") from error
+            time.sleep(delay)
+
+
+def _country_code(data: dict) -> str | None:
+    address = data.get("address")
+    code = address.get("country_code") if isinstance(address, dict) else None
+    return code.upper() if isinstance(code, str) and len(code) == 2 and code.isalpha() else None
+
+
+@lru_cache(maxsize=512)
+def _geocode(place: str) -> tuple[float, float, str | None]:
+    results = _request_json("https://nominatim.openstreetmap.org/search",
+        {"q": place, "format": "jsonv2", "limit": 1, "addressdetails": 1}, "Wyszukiwarka miejsc Nominatim", nominatim=True)
+    if not isinstance(results, list):
+        raise RoutingError("Wyszukiwarka miejsc zwróciła nieprawidłowe dane. Spróbuj później lub podaj dystans ręcznie.")
+    if not results:
+        raise RoutingError(f"Nie znaleziono lokalizacji „{place}”. Podaj miasto i państwo.")
+    try:
+        result = results[0]
+        lon, lat = float(result["lon"]), float(result["lat"])
+        if not isfinite(lon) or not isfinite(lat) or not -180 <= lon <= 180 or not -90 <= lat <= 90:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, IndexError) as error:
+        raise RoutingError("Wyszukiwarka miejsc zwróciła nieprawidłowe współrzędne.") from error
+    return lon, lat, _country_code(result)
+
+
+@lru_cache(maxsize=2048)
+def _reverse_country(lon: float, lat: float) -> str | None:
+    result = _request_json("https://nominatim.openstreetmap.org/reverse",
+        {"lon": lon, "lat": lat, "format": "jsonv2", "zoom": 3, "addressdetails": 1}, "Rozpoznawanie krajów Nominatim", nominatim=True)
+    if not isinstance(result, dict):
+        raise RoutingError("Rozpoznawanie krajów zwróciło nieprawidłowe dane.")
+    return _country_code(result)
 
 
 def _haversine_km(a: tuple[float, float], b: tuple[float, float]) -> float:
-    """Approximate geodesic distance for route-sample weighting."""
     lon_a, lat_a = a
     lon_b, lat_b = b
     delta_lat = radians(lat_b - lat_a)
     delta_lon = radians(lon_b - lon_a)
     value = sin(delta_lat / 2) ** 2 + cos(radians(lat_a)) * cos(radians(lat_b)) * sin(delta_lon / 2) ** 2
-    return 6371.0088 * 2 * asin(sqrt(value))
+    return 6371.0088 * 2 * asin(sqrt(max(0.0, min(1.0, value))))
 
 
 def osrm_route(origin: str, destination: str) -> dict:
-    """Returns approximate car-route geometry, distance and sampled countries.
-
-    The caller must present the result as a fallback estimate for HGV planning.
-    """
-    headers = {"User-Agent": USER_AGENT}
-
-    def geocode(place: str) -> tuple[float, float, str | None]:
-        response = requests.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": place, "format": "jsonv2", "limit": 1, "addressdetails": 1},
-            headers=headers,
-            timeout=10,
-        )
-        response.raise_for_status()
-        results = response.json()
-        if not results:
-            raise ValueError(f"Nie znaleziono lokalizacji: {place}")
-        country_code = results[0].get("address", {}).get("country_code")
-        return float(results[0]["lon"]), float(results[0]["lat"]), country_code.upper() if country_code else None
-
-    def reverse_country(lon: float, lat: float) -> str | None:
-        response = requests.get(
-            "https://nominatim.openstreetmap.org/reverse",
-            params={"lon": lon, "lat": lat, "format": "jsonv2", "zoom": 3, "addressdetails": 1},
-            headers=headers,
-            timeout=10,
-        )
-        response.raise_for_status()
-        country_code = response.json().get("address", {}).get("country_code")
-        return country_code.upper() if country_code else None
-
-    origin_lon, origin_lat, origin_country = geocode(origin)
-    destination_lon, destination_lat, destination_country = geocode(destination)
-    response = requests.get(
+    """Get a car route. Auxiliary country lookup may fail independently."""
+    origin, destination = origin.strip(), destination.strip()
+    if not origin or not destination:
+        raise RoutingError("Podaj punkt startu i punkt docelowy.")
+    origin_lon, origin_lat, origin_country = _geocode(origin)
+    destination_lon, destination_lat, destination_country = _geocode(destination)
+    result = _request_json(
         f"https://router.project-osrm.org/route/v1/driving/{origin_lon},{origin_lat};{destination_lon},{destination_lat}",
-        params={"overview": "full", "geometries": "geojson"},
-        headers=headers,
-        timeout=15,
-    )
-    response.raise_for_status()
-    routes = response.json().get("routes", [])
-    if not routes:
-        raise ValueError("OSRM nie zwrócił trasy.")
-    coordinates = routes[0]["geometry"]["coordinates"]
-    sample_count = 10
+        {"overview": "full", "geometries": "geojson"}, "Wyznaczanie trasy OSRM")
+    if not isinstance(result, dict):
+        raise RoutingError("OSRM zwrócił nieprawidłowy format trasy.")
+    if result.get("code") == "NoRoute":
+        raise RoutingError("Nie znaleziono połączenia drogowego między tymi punktami.")
+    try:
+        if result.get("code") != "Ok":
+            raise ValueError
+        route = result["routes"][0]
+        coordinates = route["geometry"]["coordinates"]
+        distance_km = float(route["distance"]) / 1000
+        if not isfinite(distance_km) or distance_km <= 0 or len(coordinates) < 2:
+            raise ValueError
+        for point in coordinates:
+            if len(point) != 2 or not all(isinstance(value, (int, float)) and isfinite(value) for value in point):
+                raise ValueError
+            if not -180 <= point[0] <= 180 or not -90 <= point[1] <= 90:
+                raise ValueError
+    except (KeyError, TypeError, ValueError, IndexError) as error:
+        raise RoutingError("OSRM zwrócił niekompletną trasę lub błędne współrzędne.") from error
+
     cumulative_km = [0.0]
     for start, end in zip(coordinates[:-1], coordinates[1:]):
         cumulative_km.append(cumulative_km[-1] + _haversine_km(start, end))
-    sample_indices = []
-    for sample_number in range(sample_count):
-        target = cumulative_km[-1] * sample_number / (sample_count - 1)
-        sample_indices.append(min(range(len(cumulative_km)), key=lambda index: abs(cumulative_km[index] - target)))
+    sample_indices = [
+        min(range(len(cumulative_km)), key=lambda index: abs(cumulative_km[index] - cumulative_km[-1] * number / 9))
+        for number in range(10)
+    ]
     sample_countries = [origin_country]
-    # Eight intermediate requests, spaced by at least a second, respect the
-    # public Nominatim limit and improve the country-segment estimate.
+    warnings = []
     for index in sample_indices[1:-1]:
-        time.sleep(1.05)
-        sample_countries.append(reverse_country(*coordinates[index]))
+        try:
+            sample_countries.append(_reverse_country(*coordinates[index]))
+        except RoutingError:
+            sample_countries.extend([None] * (9 - len(sample_countries)))
+            break
     sample_countries.append(destination_country)
-    countries = {code for code in sample_countries if code}
-    country_distance_raw: dict[str, float] = {}
-    # Attribute each interval to its end country. This avoids assigning the
-    # whole border-crossing interval to the departure country and is a better
-    # approximation for transit legs than the former start-point allocation.
-    for country, start, end in zip(sample_countries[1:], sample_indices[:-1], sample_indices[1:]):
-        if country:
-            segment_km = _haversine_km(coordinates[start], coordinates[end])
-            country_distance_raw[country] = country_distance_raw.get(country, 0.0) + segment_km
-    osrm_distance_km = routes[0]["distance"] / 1000
+    complete = all(sample_countries)
+    country_distance_raw = {}
+    if complete:
+        for country, start, end in zip(sample_countries[1:], sample_indices[:-1], sample_indices[1:]):
+            km = cumulative_km[end] - cumulative_km[start]
+            country_distance_raw[country] = country_distance_raw.get(country, 0.0) + km
+    else:
+        warnings.append("Nie udało się rozpoznać wszystkich krajów tranzytowych. Trasa i dystans są dostępne, ale listę krajów uzupełnij ręcznie.")
     raw_total = sum(country_distance_raw.values())
     country_distance_km = {
-        country: distance / raw_total * osrm_distance_km
-        for country, distance in country_distance_raw.items()
+        country: distance / raw_total * distance_km for country, distance in country_distance_raw.items()
     } if raw_total else {}
     return {
-        "distance_km": osrm_distance_km,
-        "coordinates": coordinates,
-        "country_codes": sorted(countries),
-        "country_distance_km": country_distance_km,
+        "distance_km": distance_km, "coordinates": coordinates,
+        "country_codes": sorted({code for code in sample_countries if code}),
+        "country_distance_km": country_distance_km, "warnings": warnings,
         "source": "OSRM + próbkowanie Nominatim (profil samochodowy; kraje wymagają potwierdzenia)",
     }
+

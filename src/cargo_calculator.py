@@ -46,7 +46,7 @@ class Cargo:
 
     @property
     def pallet_volume_m3(self) -> float:
-        # 1.2 m is a declared conservative default height for an EPAL unit load.
+        # Height includes the pallet and is declared by the user.
         return self.pallets * EPAL_LENGTH_M * EPAL_WIDTH_M * self.pallet_height_m
 
     @property
@@ -61,15 +61,19 @@ class Cargo:
 
 
 def vehicle_accepts_single_unit(vehicle: dict, cargo: Cargo) -> bool:
-    """Checks one custom unit. Rotation on the loading floor is allowed."""
-    length, width, height = cargo.max_unit_dimensions
-    if cargo.units > 1 and cargo.floor_units < cargo.units:
-        height *= 2
+    """Check every declared unit type, allowing rotation on the loading floor."""
+    dimensions = []
     if cargo.pallets:
-        height = max(height, cargo.pallet_height_m)
-    floor_fits = (
-        (length <= vehicle["interior_length_m"] and width <= vehicle["interior_width_m"])
-        or (width <= vehicle["interior_length_m"] and length <= vehicle["interior_width_m"])
-    )
-    return floor_fits and height <= vehicle["interior_height_m"]
+        dimensions.append((EPAL_LENGTH_M, EPAL_WIDTH_M, cargo.pallet_height_m))
+    if cargo.units:
+        dimensions.append((cargo.unit_length_m, cargo.unit_width_m, cargo.unit_height_m))
+    for length, width, height in dimensions:
+        floor_fits = (
+            (length <= vehicle["interior_length_m"] and width <= vehicle["interior_width_m"])
+            or (width <= vehicle["interior_length_m"] and length <= vehicle["interior_width_m"])
+        )
+        if not floor_fits or height > vehicle["interior_height_m"]:
+            return False
+    return True
+
 

@@ -60,7 +60,8 @@ def test_fleet_dimensions_and_invalid_edits():
 def test_pallet_height_and_stacked_units_fit_vehicle():
     vehicle = {"interior_length_m": 5, "interior_width_m": 2.4, "interior_height_m": 2}
     assert not vehicle_accepts_single_unit(vehicle, Cargo(100, 1, 1, 1, 1, 0, False, 0, False, 2.5))
-    assert not vehicle_accepts_single_unit(vehicle, Cargo(100, 0, 1, 1, 1.2, 2, True, 0, False))
+    # Stackability permits stacking, while an unstacked arrangement also fits.
+    assert vehicle_accepts_single_unit(vehicle, Cargo(100, 0, 1, 1, 1.2, 2, True, 0, False))
 
 
 def test_explicit_toll_applies_to_light_vehicle_and_each_vehicle():
@@ -118,3 +119,4 @@ def test_dry_cargo_excludes_refrigerated_vehicles():
     refrigerated = enumerate_feasible_configurations(fleet, Cargo(100, 1, 1, 1, 1, 0, False, 0, True), None, True, 1, inputs)
     assert len(refrigerated) >= 4
     assert all(vehicle["temperature_controlled"] for configuration in refrigerated for vehicle in configuration["vehicles"])
+

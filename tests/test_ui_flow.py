@@ -121,3 +121,30 @@ def test_priority_edit_keeps_page_structure_and_does_not_request_scroll(applicat
     assert len(app.main) == root_elements
     assert app.slider(key="ui_cost_weight").value == 60
 
+
+def test_failed_new_route_does_not_display_previous_route(application, monkeypatch):
+    from src.routing_service import RoutingError
+    import src.routing_service
+
+    def route(origin, destination):
+        if destination == "Awaria":
+            raise RoutingError("Usługa jest chwilowo niedostępna")
+        return {
+            "distance_km": 450.0, "country_codes": ["PL", "CZ"],
+            "country_distance_km": {}, "coordinates": [[21.0, 52.0], [14.4, 50.1]],
+            "source": "Mock route",
+        }
+
+    monkeypatch.setattr(src.routing_service, "osrm_route", route)
+    app = application
+    app.text_input(key="ui_destination").set_value("Praga — test odświeżenia")
+    click(app, "Wyznacz trasę")
+    assert len(app.get("plotly_chart")) == 1
+    app.text_input(key="ui_destination").set_value("Awaria")
+    click(app, "Wyznacz trasę")
+    assert len(app.get("plotly_chart")) == 0
+    assert app.session_state["route_data"] is None
+    assert not app.session_state["route_confirmed"]
+    assert app.error
+
+

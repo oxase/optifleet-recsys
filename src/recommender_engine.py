@@ -19,6 +19,8 @@ def apply_topsis(configurations: list[dict], weights: dict[str, float]) -> list[
     denominators = np.linalg.norm(matrix, axis=0)
     normalized = matrix / np.where(denominators == 0, 1, denominators)
     weight_vector = np.array([weights["cost"], weights["time"], weights["co2"], weights["utilization"]] + ([weights["delay_risk"]] if use_delay_risk else []))
+    if not np.isfinite(matrix).all() or not np.isfinite(weight_vector).all() or (weight_vector < 0).any() or weight_vector.sum() <= 0:
+        raise ValueError("Kryteria i wagi muszą być skończone. Wagi muszą być nieujemne i mieć dodatnią sumę.")
     weighted = normalized * weight_vector
     # Cost, ETA, CO2e and delay probability are costs; utilization is a benefit.
     benefit_index = keys.index("utilization")
@@ -26,7 +28,8 @@ def apply_topsis(configurations: list[dict], weights: dict[str, float]) -> list[
     ideal_worst = np.array([weighted[:, i].min() if i == benefit_index else weighted[:, i].max() for i in range(len(keys))])
     distance_best = np.linalg.norm(weighted - ideal_best, axis=1)
     distance_worst = np.linalg.norm(weighted - ideal_worst, axis=1)
-    scores = distance_worst / np.where(distance_best + distance_worst == 0, 1, distance_best + distance_worst)
+    denominator = distance_best + distance_worst
+    scores = np.divide(distance_worst, denominator, out=np.ones_like(denominator), where=denominator > 1e-12)
     ranked = []
     for config, score in zip(configurations, scores):
         ranked.append({**config, "topsis_score": float(score * 100)})
@@ -38,10 +41,13 @@ def select_recommendations(ranked: list[dict]) -> dict[str, dict]:
         return {}
     choices = {"Smart Match": ranked[0]}
     remaining = ranked[1:]
-    economy = min(remaining or ranked, key=lambda item: item["total_cost_pln"])
+    if not remaining:
+        return choices
+    economy = min(remaining, key=lambda item: item["total_cost_pln"])
     choices["Economy"] = economy
     remaining = [item for item in remaining if item["label"] != economy["label"]]
-    choices["Time-Critical"] = min(remaining or ranked, key=lambda item: item["eta_hours"])
+    if remaining:
+        choices["Time-Critical"] = min(remaining, key=lambda item: item["eta_hours"])
     return choices
 
 
@@ -59,3 +65,4 @@ def additional_services(cargo: Cargo, selected: dict | None, distance_km: float)
         if option["suggested"] and selected["daily_rest_hours"] > 0:
             services.append({"type": "Up-sell", "title": "Wycena podwójnej obsady", "reason": option["reason"]})
     return services
+
