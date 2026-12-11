@@ -11,16 +11,19 @@ import requests
 USER_AGENT = "OptiFleetRecSys/1.1 (+https://github.com/oxase/optifleet-recsys)"
 _nominatim_lock = Lock()
 _last_nominatim_request = 0.0
+_nominatim_retry_at = 0.0
 MAX_ATTEMPTS = 3
 
 
 class RoutingError(ValueError):
     """A user-readable failure of the public mapping services."""
 
+class LocationNotFound(RoutingError):
+    """The provider responded correctly but found no matching location."""
 
-def _request_json(url: str, params: dict, service: str, *, nominatim: bool = False):
+def _request_json(url: str, params: dict, service: str, *, nominatim: bool = False, attempts: int = MAX_ATTEMPTS):
     global _last_nominatim_request
-    for attempt in range(MAX_ATTEMPTS):
+    for attempt in range(attempts):
         response = None
         try:
             if nominatim:
@@ -46,8 +49,10 @@ def _request_json(url: str, params: dict, service: str, *, nominatim: bool = Fal
                         delay = max(delay, float(retry_after))
                     except ValueError:
                         delay = 6.0
-            if attempt == MAX_ATTEMPTS - 1 or delay > 5:
-                raise RoutingError(f"{service} jest chwilowo niedostępna lub zwróciła nieprawidłową odpowiedź. Spróbuj później albo wybierz dystans ręczny.") from error
+            if attempt == attempts - 1 or delay > 5:
+                unavailable = RoutingError(f"{service} jest chwilowo niedostępna lub zwróciła nieprawidłową odpowiedź. Spróbuj później albo wybierz dystans ręczny.")
+                unavailable.retry_after = max(60.0, delay)
+                raise unavailable from error
             time.sleep(delay)
 
 
@@ -57,14 +62,13 @@ def _country_code(data: dict) -> str | None:
     return code.upper() if isinstance(code, str) and len(code) == 2 and code.isalpha() else None
 
 
-@lru_cache(maxsize=512)
-def _geocode(place: str) -> tuple[float, float, str | None]:
+def _geocode_nominatim(place: str) -> tuple[float, float, str | None]:
     results = _request_json("https://nominatim.openstreetmap.org/search",
-        {"q": place, "format": "jsonv2", "limit": 1, "addressdetails": 1}, "Wyszukiwarka miejsc Nominatim", nominatim=True)
+        {"q": place, "format": "jsonv2", "limit": 1, "addressdetails": 1}, "Wyszukiwarka miejsc Nominatim", nominatim=True, attempts=1)
     if not isinstance(results, list):
         raise RoutingError("Wyszukiwarka miejsc zwróciła nieprawidłowe dane. Spróbuj później lub podaj dystans ręcznie.")
     if not results:
-        raise RoutingError(f"Nie znaleziono lokalizacji „{place}”. Podaj miasto i państwo.")
+        raise LocationNotFound(f"Nie znaleziono lokalizacji „{place}”. Podaj miasto i państwo.")
     try:
         result = results[0]
         lon, lat = float(result["lon"]), float(result["lat"])
@@ -75,10 +79,57 @@ def _geocode(place: str) -> tuple[float, float, str | None]:
     return lon, lat, _country_code(result)
 
 
+def _geocode_open_meteo(place: str) -> tuple[float, float, str | None]:
+    result = _request_json("https://geocoding-api.open-meteo.com/v1/search",
+        {"name": place, "count": 1, "language": "pl", "format": "json"}, "Zapasowa wyszukiwarka miejsc Open-Meteo", attempts=2)
+    if not isinstance(result, dict) or result.get("error"):
+        raise RoutingError("Zapasowa wyszukiwarka miejsc zwróciła nieprawidłowe dane.")
+    locations = result.get("results", [])
+    if not isinstance(locations, list):
+        raise RoutingError("Zapasowa wyszukiwarka miejsc zwróciła nieprawidłową listę miejsc.")
+    if not locations:
+        raise LocationNotFound(f"Nie znaleziono lokalizacji „{place}”. Podaj nazwę miasta i państwa.")
+    try:
+        location = locations[0]
+        lon, lat = float(location["longitude"]), float(location["latitude"])
+        if not isfinite(lon) or not isfinite(lat) or not -180 <= lon <= 180 or not -90 <= lat <= 90:
+            raise ValueError
+    except (KeyError, TypeError, ValueError, IndexError) as error:
+        raise RoutingError("Zapasowa wyszukiwarka miejsc zwróciła nieprawidłowe współrzędne.") from error
+    return lon, lat, _country_code({"address": location})
+
+
+@lru_cache(maxsize=512)
+def _geocode(place: str) -> tuple[float, float, str | None]:
+    global _nominatim_retry_at
+    if time.monotonic() >= _nominatim_retry_at:
+        try:
+            return _geocode_nominatim(place)
+        except LocationNotFound:
+            pass
+        except RoutingError as error:
+            # Avoid repeatedly waiting for the same unavailable provider for
+            # the destination and transit-country samples of this route.
+            _nominatim_retry_at = time.monotonic() + getattr(error, "retry_after", 60)
+    try:
+        return _geocode_open_meteo(place)
+    except LocationNotFound:
+        raise
+    except RoutingError as error:
+        raise RoutingError("Wyszukiwarki miejsc są chwilowo niedostępne. Możesz podać dystans ręcznie lub spróbować później.") from error
+
+
 @lru_cache(maxsize=2048)
 def _reverse_country(lon: float, lat: float) -> str | None:
-    result = _request_json("https://nominatim.openstreetmap.org/reverse",
-        {"lon": lon, "lat": lat, "format": "jsonv2", "zoom": 3, "addressdetails": 1}, "Rozpoznawanie krajów Nominatim", nominatim=True)
+    global _nominatim_retry_at
+    if time.monotonic() < _nominatim_retry_at:
+        raise RoutingError("Rozpoznawanie krajów jest chwilowo niedostępne.")
+    try:
+        result = _request_json("https://nominatim.openstreetmap.org/reverse",
+            {"lon": lon, "lat": lat, "format": "jsonv2", "zoom": 3, "addressdetails": 1}, "Rozpoznawanie krajów Nominatim", nominatim=True, attempts=1)
+    except RoutingError as error:
+        _nominatim_retry_at = time.monotonic() + getattr(error, "retry_after", 60)
+        raise
     if not isinstance(result, dict):
         raise RoutingError("Rozpoznawanie krajów zwróciło nieprawidłowe dane.")
     return _country_code(result)
@@ -155,6 +206,6 @@ def osrm_route(origin: str, destination: str) -> dict:
         "distance_km": distance_km, "coordinates": coordinates,
         "country_codes": sorted({code for code in sample_countries if code}),
         "country_distance_km": country_distance_km, "warnings": warnings,
-        "source": "OSRM + próbkowanie Nominatim (profil samochodowy; kraje wymagają potwierdzenia)",
+        "source": "OSRM · geokodowanie Nominatim / Open-Meteo (GeoNames); kraje z próbkowania wymagają potwierdzenia",
     }
 

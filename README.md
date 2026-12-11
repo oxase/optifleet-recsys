@@ -77,6 +77,8 @@ PLAN.md     zaktualizowany plan projektu
 
 Przegląd usterek z 11.12.2026 oraz wyniki testów opisuje [BUGFIX_AUDIT.md](docs/BUGFIX_AUDIT.md). Routing obsługuje błędne odpowiedzi usług, zachowuje poprawną mapę przy awarii rozpoznawania krajów i korzysta z pamięci podręcznej.
 
+Wyszukiwanie miast korzysta z Nominatim oraz zapasowego Open-Meteo Geocoding API. Przy awarii pierwszej usługi druga otrzymuje pełną nazwę miasta z kwalifikatorem kraju. Niedostępny Nominatim jest pomijany przez co najmniej minutę, z uwzględnieniem dłuższego liczbowego Retry-After. Brak rozpoznania krajów tranzytowych daje ostrzeżenie przy zachowanej mapie i dystansie. Dane lokalizacji Open-Meteo pochodzą z GeoNames. Darmowa usługa jest używana w ramach edukacyjnego, niekomercyjnego projektu. [Dokumentacja i warunki usługi](https://open-meteo.com/en/docs/geocoding-api).
+
 ```powershell
 pytest -q
 ```

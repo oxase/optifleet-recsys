@@ -49,3 +49,15 @@ Walidowane są obecność kolumn, skończone cechy i obie klasy etykiety, z wyst
 - Testy usług zewnętrznych odtwarzają HTML zamiast JSON, kolejne błędne odpowiedzi, odmowę HTTP, Retry-After, niepoprawne współrzędne, brak trasy i niedostępne rozpoznawanie krajów.
 
 Dostępność publicznych serwerów może zmieniać się po teście. Aplikacja zachowuje tryb ręcznego dystansu. Kontrola wdrożonej strony w przeglądarce nie była częścią tego sprawdzenia.
+
+## Niezależne wyszukiwanie zapasowe
+
+Po zgłoszeniu dalszych przerw Nominatim dodano Open-Meteo Geocoding API, z danymi GeoNames. Po nieudanej próbie wyszukiwania Nominatim aplikacja korzysta z niezależnej usługi. Pierwsza awaria powoduje krótką przerwę w odpytywaniu Nominatim, także dla celu i rozpoznawania krajów. Kod respektuje dłuższy liczbowy Retry-After. Pamięć podręczna zachowuje poprawnie rozpoznane miejsca.
+
+Zapasowa wyszukiwarka otrzymuje pełny tekst pola, np. Berlin, Niemcy. Weryfikowane są lista wyników, kolejność długości i szerokości geograficznej oraz zakresy współrzędnych. Nominatim pozostaje przydatny także dla szczegółowych adresów, a usługa zapasowa służy nazwom miejscowości i kodom pocztowym.
+
+Sprawdzenie przy wymuszonej niedostępności Nominatim i rzeczywistych wywołaniach Open-Meteo oraz OSRM zwróciło 570,8414 km dla Warszawa, Polska → Berlin, Niemcy oraz kody PL i DE. Różnica względem wcześniejszej trasy wynika z innych punktów przypisanych do miast przez geokodery. Brak próbkowania krajów został jawnie oznaczony ostrzeżeniem. Zestaw testów po tej zmianie obejmuje 80 przypadków zakończonych powodzeniem.
+
+[Open-Meteo — schemat API, kwalifikatory krajów i przypisanie GeoNames](https://open-meteo.com/en/docs/geocoding-api)
+
+[Open-Meteo — warunki używania](https://open-meteo.com/en/terms)

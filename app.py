@@ -299,7 +299,7 @@ if st.session_state.wizard_step == 1:
     with map_column:
         if route_mode == "OSRM + mapa" and route_data:
             st.plotly_chart(route_map(route_data), width="stretch", config={"displayModeBar": False})
-            st.caption("Trasa samochodowa OSRM · dane © OpenStreetMap contributors. Przed przewozem potwierdź kraje tranzytowe i przebieg HGV.")
+            st.caption("Trasa samochodowa OSRM · dane © OpenStreetMap contributors · lokalizacje GeoNames/Open-Meteo i Nominatim. Przed przewozem potwierdź kraje tranzytowe i przebieg HGV.")
             for warning in route_data.get("warnings", []):
                 st.warning(warning)
         elif route_mode == "OSRM + mapa":
