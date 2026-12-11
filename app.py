@@ -12,6 +12,7 @@ import requests
 import streamlit as st
 
 from src.cargo_calculator import Cargo
+from src.comparison_chart import build_comparison_chart
 from src.delay_model import configurations_delay_risk, risk_level, train_delay_model
 from src.fleet_optimizer import enumerate_feasible_configurations, validate_fleet
 from src.recommender_engine import additional_services, apply_topsis, select_recommendations
@@ -713,20 +714,8 @@ with results_tab:
             },
         )
         st.subheader("Porównanie wariantów")
-        comparison_metrics = ["Koszt [PLN]", "ETA [h]", "CO2e [kg]", "Ryzyko opóźnienia [%]", "TOPSIS"]
-        chart_table = table.head(30)
-        comparison_chart = go.Figure()
-        for index, metric in enumerate(comparison_metrics):
-            comparison_chart.add_trace(go.Bar(x=chart_table[metric], y=chart_table["Wariant"], orientation="h",
-                name=metric, visible=index == 0, marker_color="#0b6e99"))
-        comparison_chart.update_layout(
-            updatemenus=[{"buttons": [{"label": metric, "method": "update", "args": [
-                {"visible": [index == selected_index for index in range(len(comparison_metrics))]},
-                {"xaxis.title.text": metric},
-            ]} for selected_index, metric in enumerate(comparison_metrics)], "x": 0, "y": 1.15, "xanchor": "left"}],
-            xaxis_title=comparison_metrics[0], yaxis={"autorange": "reversed"}, showlegend=False,
-            height=max(420, len(chart_table) * 32), margin={"t": 80})
-        st.caption("Wykres pokazuje do 30 najwyżej ocenionych wariantów. Miary przełączają się lokalnie, bez ponownego liczenia rekomendacji.")
+        comparison_chart = build_comparison_chart(table)
+        st.caption("Wykres pokazuje do 30 najlepszych wariantów dla wybranej miary. Koszt, czas, emisja i ryzyko są sortowane rosnąco, a TOPSIS malejąco. Miary przełączają się lokalnie.")
         st.plotly_chart(comparison_chart, width="stretch", config={"displayModeBar": False})
         selected = recommendations.get("Smart Match")
         with st.expander("Rozbicie kosztu Smart Match"):

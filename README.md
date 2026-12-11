@@ -33,7 +33,7 @@ python -m streamlit run app.py
 2. **Planowanie przewozu** odsłania kolejno ładunek, ograniczenia odbiorcy oraz rozwinięte priorytety i pozostałe ustawienia. Przejścia łagodnie przewijają na górę strony, a pierwsze odsłonięcie priorytetów przewija do tej sekcji. Zmiana suwaków priorytetów zachowuje położenie widoku. Zmiana wcześniejszych danych wymaga ponownego potwierdzenia ich sekcji.
 3. Przycisk **Oblicz rekomendacje** uruchamia dobór i ML. Dopiero wtedy dostępne są **Rekomendacje** oraz **Model AI i założenia**. Przyciski edycji przywracają poprzednie dane.
 
-Wyniki są przechowywane w sesji. Miary wykresu przełączają się w przeglądarce przez menu Plotly, bez ponownego uruchamiania doboru i predykcji. Wykres obejmuje pierwszych 30 pozycji, a tabela cały ranking.
+Wyniki są przechowywane w sesji. Miary wykresu przełączają się w przeglądarce przez menu Plotly, bez ponownego uruchamiania doboru i predykcji. Wykres pokazuje do 30 najlepszych wariantów dla każdej wybranej miary, a tabela cały ranking. Koszt, czas, emisja i ryzyko są sortowane rosnąco, a TOPSIS malejąco. Lista wyboru ma jawnie ustawione jasne tło i ciemny tekst, także w ciemnym motywie strony.
 
 ## Dane i źródła
 
