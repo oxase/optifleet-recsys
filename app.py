@@ -121,7 +121,7 @@ def reset_constraints_confirmation() -> None:
 
 def confirm_route() -> None:
     st.session_state.route_confirmed = True
-    request_scroll()
+    request_scroll("route-details")
 
 
 def confirm_cargo() -> None:
@@ -139,7 +139,7 @@ def render_pending_scroll() -> None:
     # their DOM positions when a transition script is removed.
     slot = st.empty()
     target = st.session_state.pop("scroll_target", None)
-    if target not in ("page-top", "priorities"):
+    if target not in ("page-top", "priorities", "route-details"):
         return
     sequence = st.session_state.get("scroll_sequence", 0)
     script = """
@@ -163,7 +163,7 @@ def render_pending_scroll() -> None:
                 } else {
                     element.scrollIntoView({block: "start", behavior});
                 }
-                if (targetId === "priorities") element.focus({preventScroll: true});
+                if (targetId !== "page-top") element.focus({preventScroll: true});
             }));
         }
         observer.observe(document.body, {childList: true, subtree: true});
@@ -310,6 +310,7 @@ if st.session_state.wizard_step == 1:
 
     if not st.session_state.get("route_confirmed", False):
         st.stop()
+    st.html('<div id="route-details" tabindex="-1" style="scroll-margin-top: 4rem"></div>')
     with st.container(key="route_details"):
         economics_column, tolls_column = st.columns([1, 1.4], gap="large")
         with economics_column:

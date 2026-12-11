@@ -29,7 +29,7 @@ python -m streamlit run app.py
 
 ## Interfejs
 
-1. Najpierw widoczna jest **Trasa**. Formularz miast wyszukuje po Enterze lub przycisku. Mapa zajmuje prawą kolumnę obok danych trasy. Po potwierdzeniu pod tym układem pojawiają się **Ekonomia** i odcinki płatne. Kurs EUR/PLN jest wspólny dla całej wyceny.
+1. Najpierw widoczna jest **Trasa**. Formularz miast wyszukuje po Enterze lub przycisku. Mapa zajmuje prawą kolumnę obok danych trasy. Po potwierdzeniu pod tym układem pojawiają się **Ekonomia** i odcinki płatne, a widok płynnie przewija do początku tych sekcji. Kurs EUR/PLN jest wspólny dla całej wyceny.
 2. **Planowanie przewozu** odsłania kolejno ładunek, ograniczenia odbiorcy oraz rozwinięte priorytety i pozostałe ustawienia. Przejścia łagodnie przewijają na górę strony, a pierwsze odsłonięcie priorytetów przewija do tej sekcji. Zmiana suwaków priorytetów zachowuje położenie widoku. Zmiana wcześniejszych danych wymaga ponownego potwierdzenia ich sekcji.
 3. Przycisk **Oblicz rekomendacje** uruchamia dobór i ML. Dopiero wtedy dostępne są **Rekomendacje** oraz **Model AI i założenia**. Przyciski edycji przywracają poprzednie dane.
 
